@@ -53,6 +53,9 @@ Fork of upstream `master` at db93774 (version 2026062401, release 1.53-dev).
   `aria-expanded` and name the regions they control (`aria-controls`).
 - The borders of the table layout read the theme's colour tokens, which also follows dark mode.
 - The Behat scenarios for Moodle versions before 5.3 are gone, with the version steps of the rest.
+- Release zips and GitHub downloads now carry `lang/pt_br`, with every other language in the
+  repository: many sites install straight from GitHub. The package for the Moodle plugins
+  directory stays English-only and is built apart.
 
 ### Security
 
