@@ -58,6 +58,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 #[CoversFunction('choicegroup_lock_user_choice')]
 #[CoversFunction('mod_choicegroup_core_calendar_provide_event_action')]
 #[CoversFunction('choicegroup_view')]
+#[CoversFunction('choicegroup_require_choice_editable')]
+#[CoversFunction('choicegroup_reset_request_cache')]
 final class lib_test extends \advanced_testcase {
     /**
      * Load the library under test.
@@ -1143,5 +1145,141 @@ final class lib_test extends \advanced_testcase {
         choicegroup_save_user_choices($a->choicegroup, $a->s1->id, $a->course, $a->cm, [$a->option[$a->g2->id]]);
         $this->assertFalse(groups_is_member($a->g1->id, $a->s1->id));
         $this->assertTrue(groups_is_member($a->g2->id, $a->s1->id));
+    }
+
+    /**
+     * Cases of upstream's test of choicegroup_require_choice_editable(), each in both modes.
+     *
+     * @return array open and close offsets (null for no dates), allowupdate, whether the user holds a choice, the
+     *     expected error code (null when allowed) and multipleenrollmentspossible
+     */
+    public static function require_choice_editable_provider(): array {
+        $cases = [
+            'open, first choice, no update allowed' => [-3600, 3600, 0, false, null],
+            'no dates, existing choice, update allowed' => [null, null, 1, true, null],
+            'not open yet' => [3600, 7200, 1, false, 'notopenyet'],
+            'closed' => [-7200, -3600, 1, false, 'expired'],
+            'closed with existing choice' => [-7200, -3600, 1, true, 'expired'],
+            'existing choice, update not allowed' => [null, null, 0, true, 'updatenotallowed'],
+        ];
+
+        $data = [];
+        foreach ($cases as $name => $case) {
+            $data['Single choice: ' . $name] = array_merge($case, [0]);
+            $data['Multiple enrolments: ' . $name] = array_merge($case, [1]);
+        }
+
+        return $data;
+    }
+
+    /**
+     * Upstream's alias refuses with upstream's error codes, as upstream's own test expects.
+     *
+     * @param int|null $openoffset Opening time relative to now, null for no dates
+     * @param int|null $closeoffset Closing time relative to now, null for no dates
+     * @param int $allowupdate The instance's allowupdate
+     * @param bool $hasanswer Whether the user already holds a choice
+     * @param string|null $expectederror The expected error code, null when the change is allowed
+     * @param int $multiple The instance's multipleenrollmentspossible
+     * @return void
+     */
+    #[DataProvider('require_choice_editable_provider')]
+    public function test_require_choice_editable(
+        ?int $openoffset,
+        ?int $closeoffset,
+        int $allowupdate,
+        bool $hasanswer,
+        ?string $expectederror,
+        int $multiple
+    ): void {
+        $this->resetAfterTest();
+
+        $settings = ['allowupdate' => $allowupdate, 'multipleenrollmentspossible' => $multiple];
+        if ($openoffset !== null) {
+            $settings['timerestrict'] = 1;
+            $settings['timeopen'] = time() + $openoffset;
+            $settings['timeclose'] = time() + $closeoffset;
+        }
+        $setup = $this->create_setup($settings);
+
+        if ($hasanswer) {
+            groups_add_member($setup->g1->id, $setup->s1->id);
+        }
+
+        try {
+            choicegroup_require_choice_editable($setup->choicegroup, $setup->s1->id);
+            $this->assertNull($expectederror, 'An exception was expected.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame($expectederror, $e->errorcode);
+        }
+    }
+
+    /**
+     * Upstream's alias applies the fork's rules too: a user without mod/choicegroup:choose here is refused.
+     *
+     * @return void
+     */
+    public function test_require_choice_editable_refuses_a_user_not_enrolled(): void {
+        $this->resetAfterTest();
+        $setup = $this->create_setup();
+        $outsider = $this->getDataGenerator()->create_user();
+
+        // The control: an enrolled student passes the same call.
+        choicegroup_require_choice_editable($setup->choicegroup, $setup->s1->id);
+
+        try {
+            choicegroup_require_choice_editable($setup->choicegroup, $outsider->id);
+            $this->fail('A user who is not enrolled must be refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('notenrolledchoose', $e->errorcode);
+        }
+    }
+
+    /**
+     * Every refusal of upstream's alias carries the link its caller gave, a refusal of the fork's rules included.
+     *
+     * @return void
+     */
+    public function test_require_choice_editable_refusals_carry_the_link(): void {
+        $this->resetAfterTest();
+        $link = (new \moodle_url('/mod/choicegroup/view.php', ['id' => 42]))->out(false);
+
+        $closed = $this->create_setup(['timerestrict' => 1, 'timeopen' => time() - 7200, 'timeclose' => time() - 3600]);
+        try {
+            choicegroup_require_choice_editable($closed->choicegroup, $closed->s1->id, $link);
+            $this->fail('A closed activity must be refused.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('expired', $e->errorcode);
+            $this->assertSame($link, $e->link);
+        }
+
+        $locked = $this->create_setup(['allowupdate' => 0]);
+        groups_add_member($locked->g1->id, $locked->s1->id);
+        try {
+            choicegroup_require_choice_editable($locked->choicegroup, $locked->s1->id, $link);
+            $this->fail('A saved choice must not change when updates are not allowed.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('updatenotallowed', $e->errorcode);
+            $this->assertSame($link, $e->link);
+        }
+    }
+
+    /**
+     * Upstream's reset alias empties the request cache the fork reads answers from.
+     *
+     * @return void
+     */
+    public function test_reset_request_cache_forgets_the_cached_answer(): void {
+        $this->resetAfterTest();
+        $setup = $this->create_setup();
+        groups_add_member($setup->g1->id, $setup->s1->id);
+        $this->assertSame((int)$setup->g1->id, (int)choicegroup_get_user_answer($setup->choicegroup, $setup->s1->id)->id);
+
+        // Core's removal does not purge the plugin's cache, so the stale answer is still served: the force is on.
+        groups_remove_member($setup->g1->id, $setup->s1->id);
+        $this->assertNotFalse(choicegroup_get_user_answer($setup->choicegroup, $setup->s1->id));
+
+        choicegroup_reset_request_cache();
+        $this->assertFalse(choicegroup_get_user_answer($setup->choicegroup, $setup->s1->id));
     }
 }
