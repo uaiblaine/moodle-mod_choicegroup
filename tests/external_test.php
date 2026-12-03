@@ -156,7 +156,9 @@ final class external_test extends \advanced_testcase {
                 [['name' => 'responses', 'value' => (string)$foreignoptionid]]
             );
             $this->fail('An option of another choicegroup instance must be rejected.');
-        } catch (\dml_missing_record_exception $e) {
+        } catch (\moodle_exception $e) {
+            // The fork refuses with its own error code before reading the option (upstream: a missing record).
+            $this->assertSame('invalidoption', $e->errorcode);
             $this->assertFalse(groups_is_member($othergroup->id, $student->id));
         }
     }
