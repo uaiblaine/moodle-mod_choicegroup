@@ -13,6 +13,11 @@ release 1.54 (545204a, version 2026111003) on 2026-12-03.
 
 ### Added
 
+- `choicegroup_reset_request_cache()` and `choicegroup_require_choice_editable()`, upstream's
+  names from release 1.54, so upstream's code and tests run on the fork unchanged. The first
+  purges the fork's request cache. The second refuses the dates with upstream's error codes and
+  then applies the fork's rules, so it also refuses a user who is not enrolled with
+  `mod/choicegroup:choose`. Every refusal carries the caller's link.
 - Moodle 5.3 support: `MOODLE_503_STABLE` branch, `$plugin->supported = [503, 503]`,
   `$plugin->requires = 2026100500`.
 - CI through the moodle-an-hochschulen reusable workflow (`uaiblaine/moodle-workflows`), one job

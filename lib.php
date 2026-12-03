@@ -183,6 +183,15 @@ function choicegroup_purge_request_cache() {
 }
 
 /**
+ * Upstream's name for {@see choicegroup_purge_request_cache()}, kept so upstream code and tests run unchanged.
+ *
+ * @return void
+ */
+function choicegroup_reset_request_cache() {
+    choicegroup_purge_request_cache();
+}
+
+/**
  * Print the option the user has chosen in the choicegroup, or a notice that none was chosen.
  *
  * @param object $course
@@ -515,6 +524,37 @@ function choicegroup_check_user_can_change($choicegroup, $userid, $context) {
 
     if (empty($choicegroup->allowupdate) && choicegroup_get_user_answer($choicegroup, $userid, false, true) !== false) {
         throw new moodle_exception('updatenotallowed', 'choicegroup');
+    }
+}
+
+/**
+ * Upstream's check that a user may change their choice now, kept so upstream code and tests run unchanged.
+ *
+ * The dates are refused with upstream's error codes and the closing or opening date, as upstream's callers expect;
+ * every other rule is {@see choicegroup_check_user_can_change()}'s, so this one also refuses a user who is not
+ * enrolled with mod/choicegroup:choose, which upstream's version did not check. Every refusal carries the link.
+ *
+ * @param object $choicegroup The instance record
+ * @param int $userid The user whose choice changes
+ * @param string|moodle_url $link Where the error page sends the user back to
+ * @return void
+ * @throws moodle_exception When the change is not allowed
+ */
+function choicegroup_require_choice_editable($choicegroup, $userid, $link = '') {
+    $timenow = time();
+    if (!empty($choicegroup->timeopen) && $choicegroup->timeopen > $timenow) {
+        throw new moodle_exception('notopenyet', 'choicegroup', $link, userdate($choicegroup->timeopen));
+    }
+
+    if (!empty($choicegroup->timeclose) && $timenow > $choicegroup->timeclose) {
+        throw new moodle_exception('expired', 'choicegroup', $link, userdate($choicegroup->timeclose));
+    }
+
+    $cm = get_coursemodule_from_instance('choicegroup', $choicegroup->id, $choicegroup->course, false, MUST_EXIST);
+    try {
+        choicegroup_check_user_can_change($choicegroup, $userid, context_module::instance($cm->id));
+    } catch (moodle_exception $e) {
+        throw new moodle_exception($e->errorcode, $e->module, $link, $e->a, $e->debuginfo);
     }
 }
 
