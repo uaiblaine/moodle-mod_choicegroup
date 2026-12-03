@@ -92,7 +92,8 @@ require_once($CFG->dirroot . '/group/lib.php');
  * @return object|null
  */
 function choicegroup_user_outline($course, $user, $mod, $choicegroup) {
-    if ($groupmembership = choicegroup_get_user_answer($choicegroup, $user)) { // If user has answered.
+    if ($groupmembership = choicegroup_get_user_answer($choicegroup, $user)) {
+        // If user has answered.
         $result = new stdClass();
         $result->info = "'" . format_string($groupmembership->name) . "'";
         $result->time = $groupmembership->timeuseradded;
@@ -191,7 +192,8 @@ function choicegroup_purge_request_cache() {
  * @return void
  */
 function choicegroup_user_complete($course, $user, $mod, $choicegroup) {
-    if ($groupmembership = choicegroup_get_user_answer($choicegroup, $user)) { // If user has answered.
+    if ($groupmembership = choicegroup_get_user_answer($choicegroup, $user)) {
+        // If user has answered.
         $result = new stdClass();
         $result->info = "'" . format_string($groupmembership->name) . "'";
         $result->time = $groupmembership->timeuseradded;
@@ -396,7 +398,8 @@ function choicegroup_prepare_options($choicegroup, $user, $coursemodule, $allres
     }
 
     foreach ($choicegroup->option as $optionid => $text) {
-        if (isset($text)) { // Make sure there are no dud entries in the db with blank text values.
+        if (isset($text)) {
+            // Make sure there are no dud entries in the db with blank text values.
             $option = new stdClass();
             $option->attributes = new stdClass();
             $option->attributes->value = $optionid;

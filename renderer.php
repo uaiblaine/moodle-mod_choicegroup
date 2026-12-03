@@ -335,13 +335,16 @@ class mod_choicegroup_renderer extends plugin_renderer_base {
      * @return string|void The HTML, or nothing when the viewer may not see the results
      */
     public function display_result($choicegroups, $forcepublish = false) {
-        if (empty($forcepublish)) { // Allow the publish setting to be overridden.
+        if (empty($forcepublish)) {
+            // Allow the publish setting to be overridden.
             $forcepublish = $choicegroups->publish;
         }
 
-        if ($forcepublish) {  // CHOICEGROUP_PUBLISH_NAMES.
+        if ($forcepublish) {
+            // CHOICEGROUP_PUBLISH_NAMES.
             return $this->display_publish_name_vertical($choicegroups);
-        } else { // CHOICEGROUP_PUBLISH_ANONYMOUS.
+        } else {
+            // CHOICEGROUP_PUBLISH_ANONYMOUS.
             // There is no vertical anonymous display (it was never written): the vertical layout falls back to the
             // horizontal one instead of calling a method that does not exist.
             return $this->display_publish_anonymous_horizontal($choicegroups);
