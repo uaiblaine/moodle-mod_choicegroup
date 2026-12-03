@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
-Fork of upstream `master` at db93774 (version 2026062401, release 1.53-dev).
+Fork of upstream `master` at db93774 (version 2026062401, release 1.53-dev), merged with upstream
+release 1.54 (545204a, version 2026111003) on 2026-12-03.
 
 ### Added
 
@@ -34,6 +35,15 @@ Fork of upstream `master` at db93774 (version 2026062401, release 1.53-dev).
 
 ### Changed
 
+- Version 2026120300: upstream release 1.54 merged. Its access fixes (an option of another
+  activity, deleting memberships outside the activity's groups, the per-instance caches, "Allow
+  choice to be updated" enforced on the server, the closing date in the web services' error) were
+  already in the fork, through `choicegroup_save_user_choices()` and the request cache, so the
+  fork's code was kept. Taken from upstream: the test generator's `groups` field (group ids or
+  idnumbers with an optional `:<limit>`), its web service tests (`tests/external_test.php`) and
+  its Behat feature on responses, the integer intro format of the Moodle App handler, and its
+  comment layout. Not taken: the all-or-nothing refusal of a teacher's deletion that names a
+  membership outside the activity (the fork skips such ids and still respects separate groups).
 - Version 2026110302 (eleven `choicegroup` columns for the selection page settings).
 - The submit web service refuses a change of choice with `updatenotallowed` (it threw
   `missingrequiredcapability`).

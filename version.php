@@ -25,9 +25,9 @@
 
 defined('MOODLE_INTERNAL') || die();
 
-$plugin->version  = 2026110400;
+$plugin->version  = 2026120300;
 $plugin->requires  = 2026100500; // Moodle 5.3.
 $plugin->supported = [503, 503];
 $plugin->maturity  = MATURITY_STABLE;
-$plugin->release = '1.53-dev+uai.1 for Moodle 5.3';
+$plugin->release = '1.54+uai.1 for Moodle 5.3';
 $plugin->component = 'mod_choicegroup';
