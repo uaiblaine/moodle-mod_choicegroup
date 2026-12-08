@@ -9,7 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 Fork of upstream `master` at db93774 (version 2026062401, release 1.53-dev), merged with upstream
-release 1.54 (545204a, version 2026111003) on 2026-12-03.
+release 1.54 (545204a, version 2026111003) on 2026-12-03 and with upstream `master` at c1a44df
+(version 2026120400, release 1.55) on 2026-12-08.
 
 ### Added
 
@@ -40,6 +41,11 @@ release 1.54 (545204a, version 2026111003) on 2026-12-03.
 
 ### Changed
 
+- Version 2026120400: upstream release 1.55 merged (ndunand#295, issue #294). Its upgrade step adds
+  `minenrollments` when it is missing, which happens on a site upgraded from 1.53 (2026062400),
+  because that version already stands above the 2026060401 step that adds the field. The step
+  runs after the fork's own 2026110301 and 2026110302 steps; `$plugin->release` is
+  `1.55+uai.1 for Moodle 5.3`.
 - Version 2026120300: upstream release 1.54 merged. Its access fixes (an option of another
   activity, deleting memberships outside the activity's groups, the per-instance caches, "Allow
   choice to be updated" enforced on the server, the closing date in the web services' error) were
