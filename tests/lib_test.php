@@ -1306,7 +1306,8 @@ final class lib_test extends \advanced_testcase {
         // Control: both options without the parameter.
         $this->assertCount(2, choicegroup_get_choicegroup($a->moduleid)->option);
 
-        $_GET['group'] = $a->g1->id;
+        // The later group: the options read were once those from the requested id on.
+        $_GET['group'] = $a->g2->id;
         try {
             $choicegroup = choicegroup_get_choicegroup($a->moduleid);
             $chosen = (new local\selection($choicegroup, $a->cm, (int)$a->s1->id))->get_chosen();
