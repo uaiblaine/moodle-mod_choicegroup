@@ -57,6 +57,8 @@ const SELECTORS = {
     more: '[data-action="more"]',
     clear: '[data-action="clear"]',
     detailsButton: '[data-action="details"]',
+    announcement: '[data-region="announcement"]',
+    removeChip: '[data-action="remove-chip"]',
 };
 
 /**
@@ -64,14 +66,19 @@ const SELECTORS = {
  *
  * @param {Function} callback What to run
  * @param {number} delay Milliseconds
- * @returns {Function}
+ * @returns {Function} Its now() runs the callback at once, instead of the run that waits
  */
 const debounce = (callback, delay) => {
     let timer = null;
-    return () => {
+    const debounced = () => {
         clearTimeout(timer);
         timer = setTimeout(callback, delay);
     };
+    debounced.now = () => {
+        clearTimeout(timer);
+        callback();
+    };
+    return debounced;
 };
 
 /**
@@ -102,8 +109,19 @@ export const init = (rootid, config) => {
     const names = new Map(config.chosennames.map((choice) => [Number(choice.optionid), choice.name]));
     let total = config.total;
     let request = 0;
+    // The ticket of the search that is about to replace the cards, 0 when none is.
+    let replacing = 0;
 
     const getCardInput = (optionid) => cards.querySelector(`${SELECTORS.input}[value="${optionid}"]`);
+
+    /**
+     * Tell a screen reader what changed, once per change: the regions that change are written in several steps.
+     *
+     * @param {string} text Plain text
+     */
+    const announce = (text) => {
+        root.querySelector(SELECTORS.announcement).textContent = text;
+    };
 
     /**
      * Mark the cards whose name the two-line clamp cuts, so the full-name popover shows on them.
@@ -160,8 +178,10 @@ export const init = (rootid, config) => {
 
     /**
      * Update the counter and the limit message, and block the save while the selection breaks a limit.
+     *
+     * @param {boolean} announced Announce the result, for a change the user made
      */
-    const updateCounter = async() => {
+    const updateCounter = async(announced) => {
         const save = root.querySelector(SELECTORS.save);
         if (!config.multiple || !save) {
             return;
@@ -179,12 +199,41 @@ export const init = (rootid, config) => {
 
         save.disabled = key !== '';
         const message = root.querySelector(SELECTORS.message);
-        root.querySelector(SELECTORS.counter).textContent = config.max > 0
+        const counterText = config.max > 0
             ? await getString('cardselectedmax', 'mod_choicegroup', {count, max: config.max})
             : await getString('cardselected', 'mod_choicegroup', count);
+        const messageText = key ? await getString(key, 'mod_choicegroup', value) : '';
         await renderChips();
+        if (count !== selected.size) {
+            // Another change came meanwhile, and writes its own counter.
+            return;
+        }
+
+        root.querySelector(SELECTORS.counter).textContent = counterText;
         message.hidden = key === '';
-        message.textContent = key ? await getString(key, 'mod_choicegroup', value) : '';
+        message.textContent = messageText;
+        if (announced) {
+            announce([counterText, messageText].filter((text) => text !== '').join('. '));
+        }
+    };
+
+    /**
+     * Remove a choice from its chip, and leave the keyboard focus on the chip that takes its place, or on the counter.
+     *
+     * @param {Element} chip The pressed button
+     */
+    const removeChip = async(chip) => {
+        const position = [...root.querySelectorAll(SELECTORS.removeChip)].indexOf(chip);
+        selected.delete(Number(chip.dataset.optionid));
+        syncInputs();
+        await updateCounter(true);
+        if (document.activeElement && document.activeElement !== document.body) {
+            // The user went on to something else.
+            return;
+        }
+
+        const chips = root.querySelectorAll(SELECTORS.removeChip);
+        (chips[Math.min(position, chips.length - 1)] || root.querySelector(SELECTORS.counter)).focus();
     };
 
     /**
@@ -247,10 +296,17 @@ export const init = (rootid, config) => {
      * @param {boolean} append Add to the cards shown instead of replacing them
      */
     const load = async(append) => {
+        if (append && replacing) {
+            // The cards on the page are not the ones the toolbar asks for: there is nothing to add to yet.
+            return;
+        }
+
         const ticket = ++request;
+        const shown = cards.querySelectorAll(SELECTORS.card).length;
+        replacing = append ? 0 : ticket;
         const args = Object.assign(readToolbar(), {
             cmid: config.cmid,
-            offset: append ? cards.querySelectorAll(SELECTORS.card).length : 0,
+            offset: append ? shown : 0,
             limit: config.perpage,
         });
 
@@ -270,12 +326,25 @@ export const init = (rootid, config) => {
             total = response.total;
             syncInputs();
             markTruncated(cards);
+            const more = root.querySelector(SELECTORS.more);
+            const focused = document.activeElement === more;
             await updateCounts();
+            if (append) {
+                announce(root.querySelector(SELECTORS.shown).textContent);
+                const first = cards.querySelectorAll(SELECTORS.card)[shown];
+                if (focused && more.hidden && first) {
+                    // The pressed button is gone with the last page: go on from the first card it added.
+                    first.querySelector(`${SELECTORS.input}:not(:disabled), ${SELECTORS.detailsButton}`).focus();
+                }
+            }
         } catch (error) {
             Notification.exception(error);
         } finally {
             if (ticket === request) {
                 root.removeAttribute('aria-busy');
+            }
+            if (ticket === replacing) {
+                replacing = 0;
             }
         }
     };
@@ -325,7 +394,7 @@ export const init = (rootid, config) => {
             selected.delete(id);
         }
         syncInputs();
-        updateCounter();
+        updateCounter(true);
     });
 
     root.addEventListener('click', (e) => {
@@ -335,11 +404,9 @@ export const init = (rootid, config) => {
             return;
         }
 
-        const chip = e.target.closest('[data-action="remove-chip"]');
+        const chip = e.target.closest(SELECTORS.removeChip);
         if (chip) {
-            selected.delete(Number(chip.dataset.optionid));
-            syncInputs();
-            updateCounter();
+            removeChip(chip);
             return;
         }
 
@@ -379,7 +446,15 @@ export const init = (rootid, config) => {
     if (config.remote) {
         const search = root.querySelector(SELECTORS.search);
         if (search) {
-            search.addEventListener('input', debounce(() => load(false), 300));
+            const searchSoon = debounce(() => load(false), 300);
+            search.addEventListener('input', searchSoon);
+            search.addEventListener('keydown', (e) => {
+                // An Enter that ends the composition of a character is not a search.
+                if (e.key === 'Enter' && !e.isComposing) {
+                    e.preventDefault();
+                    searchSoon.now();
+                }
+            });
         }
         root.querySelectorAll(`${SELECTORS.filter}, ${SELECTORS.sort}, ${SELECTORS.onlyfree}, ${SELECTORS.grouping}`)
             .forEach((control) => {
@@ -411,5 +486,5 @@ export const init = (rootid, config) => {
     window.addEventListener('resize', debounce(() => markTruncated(cards), 200));
     syncInputs();
     markTruncated(cards);
-    updateCounter();
+    updateCounter(false);
 };

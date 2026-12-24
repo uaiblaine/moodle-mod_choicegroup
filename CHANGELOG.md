@@ -41,6 +41,20 @@ release 1.54 (545204a, version 2026111003) on 2026-12-03 and with upstream `mast
 
 ### Changed
 
+- Version 2026122400: one upgrade step adds the columns of the selection page that are missing. A site that
+  replaced upstream 1.54 or 1.55 with this fork already stood above the fork's own steps and never got them.
+- *Allow choice to be updated* no longer lets a student leave a group whose membership another component
+  manages (a cohort sync, for example): the page and the Moodle App say so, and a save that would leave it is
+  refused. The component would add the student again, who then held two groups of a single choice. Deleting
+  responses keeps such a membership and tells the teacher how many were kept.
+- With limited answers, every membership of a group takes a seat wherever seats are counted (the cards, the
+  table, the web service and the save), a suspended member's too. With "Filter out response data..." on, the
+  page could offer a seat that the save then refused.
+- In a course that uses separate groups, a student without *Access all groups* reads in the cards' details and
+  in the table only the names of the people they share a group with, and those of their own groups. The counts
+  stay.
+- The course overview counts the same people in both numbers: enrolled, able to choose, active ones only when
+  the activity asks for that, and in the groups the viewer may see. Whoever reads the responses gets the total.
 - Version 2026120400: upstream release 1.55 merged (ndunand#295, issue #294). Its upgrade step adds
   `minenrollments` when it is missing, which happens on a site upgraded from 1.53 (2026062400),
   because that version already stands above the 2026060401 step that adds the field. The step
@@ -109,6 +123,26 @@ release 1.54 (545204a, version 2026111003) on 2026-12-03 and with upstream `mast
 
 ### Fixed
 
+- Choosing a group in core's group menu no longer narrows the options of the page to that group: saving then
+  removed the student's other choices. The menu still picks whose responses are read.
+- Enter in the search box of the cards searches at once; it saved the card picked so far.
+- "Load more" pressed while a search is on its way no longer leaves the earlier cards under the new count.
+- The cards announce the counter, the limit message and the cards just loaded, and the keyboard focus stays in
+  the save bar when a chip is removed and goes to the first new card when the last page loads. The table's
+  limit message is announced too.
+- Without JavaScript, a card picked on the first page is no longer overridden by a stored choice of a later page.
+- A change that a full group refuses no longer leaves the activity incomplete in core's completion cache.
+- The options web service returns no option before the opening date, like the page (a reader of the responses
+  still gets them).
+- The course page reads the activity's dates from the course cache, and viewing the activity no longer reads
+  every membership of the offered groups.
+- *User chooses a group* can be set on the default activity completion page.
+- A course reset that moves the start date moves the opening and closing dates.
+- The settings form refuses a negative minimum or maximum of choices and a minimum above the number of groups
+  offered; a negative member limit is stored as 0, and a negative maximum stored earlier means no maximum.
+- The settings form keeps group names with brackets whole when a group is added or removed.
+- The report's checkboxes and the settings form's two group lists have an accessible name.
+- The Moodle App shows a group name with `&` as it is, and two offline syncs of one choice no longer send it twice.
 - The results on the report show to users with `mod/choicegroup:readresponses` in the activity's own
   context; they asked for `mod/choicegroup:downloadresponses` in whatever context a global held.
 - An opening date ahead keeps the activity shut on the page and in the cards even without a closing

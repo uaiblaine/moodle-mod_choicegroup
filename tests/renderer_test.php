@@ -254,4 +254,164 @@ final class renderer_test extends \advanced_testcase {
         $this->assertSame('', (string)$renderer->display_publish_name_vertical($results));
         $this->assertSame('', (string)$renderer->display_publish_anonymous_horizontal($results));
     }
+
+    /**
+     * Render the card page of an instance for the current user.
+     *
+     * @param \stdClass $module The instance from the generator
+     * @return \DOMXPath The HTML
+     */
+    private function card_page(\stdClass $module): \DOMXPath {
+        global $PAGE;
+
+        $cm = get_coursemodule_from_id('choicegroup', $module->cmid);
+        $PAGE->set_url('/mod/choicegroup/view.php', ['id' => $cm->id]);
+        $PAGE->set_context(\context_module::instance($cm->id));
+        $choicegroup = choicegroup_get_choicegroup($module->id);
+
+        return $this->parse($PAGE->get_renderer('mod_choicegroup')->display_selection_cards($choicegroup, $cm));
+    }
+
+    /**
+     * Parse HTML for XPath queries.
+     *
+     * @param string $html The HTML
+     * @return \DOMXPath
+     */
+    private function parse(string $html): \DOMXPath {
+        $document = new \DOMDocument();
+        libxml_use_internal_errors(true);
+        $document->loadHTML('<?xml encoding="utf-8"?>' . $html);
+        libxml_clear_errors();
+
+        return new \DOMXPath($document);
+    }
+
+    /**
+     * Enter in the search box cannot post the choice, the kept choice yields to a picked card without JavaScript, and
+     * one status region, away from the chips, announces the changes.
+     *
+     * @return void
+     */
+    public function test_the_card_page_posts_only_the_choice(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $groups = [];
+        foreach (['Alpha', 'Bravo', 'Charlie'] as $name) {
+            $groups[$name] = $generator->create_group(['courseid' => $course->id, 'name' => $name]);
+        }
+        $module = $generator->create_module('choicegroup', [
+            'course' => $course->id,
+            'groups' => array_map(fn($group) => $group->id, array_values($groups)),
+            'selectionlayout' => \mod_choicegroup\local\selection::LAYOUT_CARDS,
+            'searchmode' => \mod_choicegroup\local\selection::SEARCH_ALWAYS,
+            'cardsperpage' => 2,
+            'allowupdate' => 1,
+            'sortgroupsby' => CHOICEGROUP_SORTGROUPS_NAME,
+        ]);
+        $student = $generator->create_and_enrol($course, 'student');
+        groups_add_member($groups['Charlie']->id, $student->id);
+        $this->setUser($student);
+        $page = $this->card_page($module);
+
+        // Control: the form holds the save button and the cards.
+        $this->assertSame(1, $page->query('//form//button[@type="submit"]')->length);
+        $this->assertSame(1, $page->query('//input[@data-region="search"]')->length);
+        $this->assertSame(0, $page->query('//form//input[@data-region="search"]')->length);
+
+        // PHP keeps the last value of a name: the radio the student picks has to come after the stored choice.
+        $answers = $page->query('//form//input[@name="answer"]');
+        $this->assertSame(['hidden', 'radio', 'radio'], array_map(
+            fn($input) => $input->getAttribute('type'),
+            iterator_to_array($answers, false)
+        ));
+        $this->assertSame(1, $page->query('//*[@data-region="kept"]')->length);
+
+        $this->assertSame(1, $page->query('//*[@role="status"]')->length);
+        $this->assertSame(0, $page->query('//*[@role="status"]//button')->length);
+    }
+
+    /**
+     * Each checkbox of the report names the student it deletes, and carries the membership of its own column.
+     *
+     * @return void
+     */
+    public function test_the_report_checkboxes_name_the_student_and_the_membership(): void {
+        global $DB, $PAGE;
+
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $g1 = $generator->create_group(['courseid' => $course->id]);
+        $g2 = $generator->create_group(['courseid' => $course->id]);
+        $student = $generator->create_and_enrol($course, 'student', ['firstname' => 'Tom & Jerry', 'lastname' => 'Visible']);
+        $generator->create_and_enrol($course, 'student', ['firstname' => 'Not', 'lastname' => 'Answered']);
+        groups_add_member($g1->id, $student->id);
+        groups_add_member($g2->id, $student->id);
+        $module = $generator->create_module('choicegroup', [
+            'course' => $course->id,
+            'groups' => [$g1->id, $g2->id],
+            'multipleenrollmentspossible' => 1,
+            'showunanswered' => 1,
+        ]);
+        $this->setAdminUser();
+        $choicegroup = choicegroup_get_choicegroup($module->id);
+        // As report.php does.
+        $choicegroup->option[0] = get_string('notanswered', 'choicegroup');
+        $choicegroup->maxanswers[0] = 0;
+        $cm = get_coursemodule_from_id('choicegroup', $module->cmid);
+        $PAGE->set_url('/mod/choicegroup/report.php', ['id' => $cm->id]);
+        $PAGE->set_context(\context_module::instance($cm->id));
+        $allresponses = choicegroup_get_response_data($choicegroup, $cm, 0, false);
+        $results = prepare_choicegroup_show_results($choicegroup, $course, $cm, $allresponses);
+        $page = $this->parse((string)$PAGE->get_renderer('mod_choicegroup')->display_result($results, true));
+
+        $boxes = iterator_to_array($page->query('//input[@name="grpsmemberid[]"]'), false);
+        $this->assertSame(
+            ['Tom & Jerry Visible', 'Tom & Jerry Visible'],
+            array_map(fn($box) => $box->getAttribute('aria-label'), $boxes)
+        );
+        $this->assertEquals(
+            [
+                $DB->get_field('groups_members', 'id', ['groupid' => $g1->id, 'userid' => $student->id]),
+                $DB->get_field('groups_members', 'id', ['groupid' => $g2->id, 'userid' => $student->id]),
+            ],
+            array_map(fn($box) => $box->getAttribute('value'), $boxes)
+        );
+        $this->assertStringContainsString('Not Answered', $page->document->textContent);
+    }
+
+    /**
+     * Under separate groups the table lists only the members the student shares a group with, and counts them all.
+     *
+     * @return void
+     */
+    public function test_the_table_follows_separate_groups(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course(['groupmode' => SEPARATEGROUPS, 'groupmodeforce' => 1]);
+        $offered = $generator->create_group(['courseid' => $course->id]);
+        $class = $generator->create_group(['courseid' => $course->id]);
+        $viewer = $generator->create_and_enrol($course, 'student');
+        $mate = $generator->create_and_enrol($course, 'student', ['firstname' => 'Class', 'lastname' => 'Mate']);
+        $stranger = $generator->create_and_enrol($course, 'student', ['firstname' => 'Other', 'lastname' => 'Class']);
+        groups_add_member($class->id, $viewer->id);
+        groups_add_member($class->id, $mate->id);
+        groups_add_member($offered->id, $mate->id);
+        groups_add_member($offered->id, $stranger->id);
+        $module = $generator->create_module('choicegroup', ['course' => $course->id, 'groups' => [$offered->id]]);
+
+        $this->setUser($viewer);
+        $html = $this->render_options($module, $viewer);
+        $this->assertStringContainsString('Class Mate', $html);
+        $this->assertStringNotContainsString('Other Class', $html);
+        $options = choicegroup_prepare_options(
+            choicegroup_get_choicegroup($module->id),
+            $viewer,
+            get_coursemodule_from_id('choicegroup', $module->cmid),
+            []
+        );
+        $this->assertSame(2, $options['options'][0]->countanswers);
+    }
 }

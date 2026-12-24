@@ -61,12 +61,14 @@ define([], function() {
             badge.className = 'badge rounded-pill ms-2';
             badge.style.fontSize = '1rem';
             badge.style.verticalAlign = 'middle';
+            badge.setAttribute('role', 'status');
 
             // Message: explains why the selection is invalid (hidden when valid).
             var msg = document.createElement('div');
             msg.id = 'choicegroup-limit-msg';
             msg.className = 'small text-danger mt-1';
-            msg.style.display = 'none';
+            // A region that is not displayed when it changes is not announced: it stays, empty while the choice is valid.
+            msg.setAttribute('role', 'status');
 
             submitBtn.after(badge);
             badge.after(msg);
@@ -106,11 +108,8 @@ define([], function() {
                     msgText = M.util.get_string('enrollmentlimit_toomany', 'choicegroup').replace('{$a}', max);
                 }
 
-                if (msgText) {
+                if (msg.textContent !== msgText) {
                     msg.textContent = msgText;
-                    msg.style.display = '';
-                } else {
-                    msg.style.display = 'none';
                 }
             }
 

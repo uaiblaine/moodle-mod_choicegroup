@@ -113,8 +113,15 @@ class mod_choicegroup_external extends external_api {
             }
         }
 
-        $groupmode = groups_get_activity_groupmode($cm);
-        $allresponses = choicegroup_get_response_data($choicegroup, $cm, $groupmode, $choicegroup->onlyactive);
+        // Before the opening date the page shows no option; a reader of the responses sees the groups in the report anyway.
+        if (
+            !empty($choicegroup->timeopen) && $choicegroup->timeopen > time() &&
+            !has_capability('mod/choicegroup:readresponses', $context)
+        ) {
+            return ['options' => [], 'warnings' => $warnings];
+        }
+
+        $taken = choicegroup_count_taken($choicegroup, $choicegroup->option);
         $answers = choicegroup_get_user_answer($choicegroup, $userid, true);
         $choicegroupgroups = choicegroup_get_groups($choicegroup);
 
@@ -132,7 +139,7 @@ class mod_choicegroup_external extends external_api {
                 $option['maxanswers'] = $choicegroup->maxanswers[$optionid];
                 $option['displaylayout'] = $choicegroup->display;
 
-                $countanswers = isset($allresponses[$text]) ? count($allresponses[$text]) : 0;
+                $countanswers = $taken[$text] ?? 0;
                 if ($countsvisible) {
                     $option['countanswers'] = $countanswers;
                 }

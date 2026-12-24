@@ -73,7 +73,7 @@
                             {{#users}}
                                 <div class="user">
                                     {{#checkbox}}
-                                        <div class="attemptaction"><input type="checkbox" name="grpsmemberid[]" value="{{grpsmemberid}}"></div>
+                                        <div class="attemptaction"><input type="checkbox" name="grpsmemberid[]" value="{{grpsmemberid}}" aria-label="{{fullname}}"></div>
                                     {{/checkbox}}
                                     <div class="image">{{{picture}}}</div>
                                     <div class="fullname"><a href="{{profileurl}}" class="username">{{fullname}}</a></div>

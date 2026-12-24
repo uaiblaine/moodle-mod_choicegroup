@@ -106,7 +106,9 @@ backup/moodle2/         backup/restore; options map through the `group` mapping
 the 5.3 namespace `20261005XX`); a fork bump takes the current date (`YYYYMMDD00`). On a
 `version.php` conflict in an upstream sync keep the higher number. Upgrade steps added by the fork
 need an idempotent body, because an upstream step dated below the fork's version is skipped on a
-fork site.
+fork site. The other way round too: a site that comes from upstream stands above the fork's earlier
+steps, so a fork column is added by a step dated above upstream's latest version, and at each sync the
+columns of both sides are added again by a step above both (`choicegroup_add_selection_page_fields()`).
 
 ## Architecture gotchas
 
@@ -118,6 +120,15 @@ fork site.
   within this instance (`choicegroupid`) before touching a group.
 - The web path (view.php) and the web services must enforce the same rules (option belongs to the
   instance, allowupdate, dates, limits, enrolment); keep them in one lib.php helper.
+- `choicegroup_get_choicegroup()` never reads the request's `group`: upstream filters the options by it
+  (62797ed), and a save removes the choices missing from the page. Keep our side at a sync. It reads no
+  membership either; the report's `grpsmemberid` comes with the response data.
+- Seats are counted by `choicegroup_count_taken()` everywhere they are shown, and by the same rows in
+  `choicegroup_user_submit_response()`: with a limit, every membership.
+- Names of members go through `choicegroup_filter_visible_members()` (separate groups, then the group's
+  visibility).
+- A membership stamped by another component is not the student's to leave
+  (`choicegroup_check_groups_can_be_left()`): refuse before writing, never skip it in a self-service change.
 - Request-level caches must be keyed by instance (and user): completion, the course overview and
   WS batches evaluate several instances in one request.
 - The card layout decides what a viewer sees in `classes/local/selection.php` only; the page and

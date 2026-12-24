@@ -83,3 +83,27 @@ Feature: Choose a group from the card layout
     And the field "Alpha" matches value "0"
     And I press "Save my choice"
     And I should see "Your selection: Bravo"
+
+  @javascript
+  Scenario: Enter in the search box searches and does not save the card already picked
+    Given I am on the "Group choice 1" "choicegroup activity" page logged in as student1
+    And I set the field "Alpha" to "1"
+    When I set the field "Search by name" to "rav"
+    And I press the enter key
+    Then I should see "1 group found"
+    And I should not see "Your choice has been saved"
+    And I should not see "Your selection"
+
+  @javascript
+  Scenario: The keyboard focus stays in the save bar when a chip is removed
+    Given I am on the "Group choice 1" "choicegroup activity editing" page logged in as teacher1
+    And I set the field "Allow enrollment to multiple groups" to "1"
+    And I press "Save and display"
+    And I log out
+    And I am on the "Group choice 1" "choicegroup activity" page logged in as student1
+    And I set the field "Alpha" to "1"
+    And I set the field "Bravo" to "1"
+    And I should see "2 selected"
+    When I click on "Remove Alpha from the selection" "button"
+    Then I should see "1 selected"
+    And the focused element is "Remove Bravo from the selection" "button"

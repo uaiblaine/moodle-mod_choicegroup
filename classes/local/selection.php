@@ -90,8 +90,11 @@ class selection {
     /** @var int[] The option ids the viewer is a member of. */
     private array $chosen = [];
 
-    /** @var int[]|null Enrolled member counts by group id, filled on first use. */
+    /** @var int[]|null Seats taken by group id, filled on first use. */
     private ?array $counts = null;
+
+    /** @var int[]|null Counts of the members the dialogue lists by group id, filled on first use. */
+    private ?array $listedcounts = null;
 
     /** @var array|null Custom field data controllers by group id and field shortname, filled on first use. */
     private ?array $fielddata = null;
@@ -142,7 +145,8 @@ class selection {
         $this->open = !$this->notyetopen && !$closed;
         $this->canchoose = $this->open && !isguestuser($userid) &&
             (!$this->chosen || $choicegroup->allowupdate) &&
-            is_enrolled($this->context, $userid, 'mod/choicegroup:choose');
+            is_enrolled($this->context, $userid, 'mod/choicegroup:choose') &&
+            (!empty($choicegroup->multipleenrollmentspossible) || !choicegroup_get_reserved_groups($choicegroup, $userid));
 
         $this->resultsvisible = choicegroup_results_visible($choicegroup, !empty($this->chosen));
     }
@@ -539,7 +543,7 @@ class selection {
             }
         }
 
-        $members = $this->get_member_names($group, $count);
+        $members = $this->get_member_names($group);
 
         return [
             'optionid' => $optionid,
@@ -576,14 +580,19 @@ class selection {
      * dialogue only ever narrows that.
      *
      * @param stdClass $group The group
-     * @param int $count Its enrolled member count
-     * @return array|null With names (plain text), count, and hidden when the group's visibility withholds them
+     * @return array|null With names (plain text), count, and hidden when the viewer may see none of them
      */
-    private function get_member_names(stdClass $group, int $count): ?array {
+    private function get_member_names(stdClass $group): ?array {
         if (
             empty($this->choicegroup->modalmembers) || !$this->resultsvisible ||
-            (int)$this->choicegroup->publish !== (int)CHOICEGROUP_PUBLISH_NAMES || $count === 0
+            (int)$this->choicegroup->publish !== (int)CHOICEGROUP_PUBLISH_NAMES
         ) {
+            return null;
+        }
+
+        $this->listedcounts ??= choicegroup_count_listed_members($this->choicegroup, array_keys($this->groups));
+        $count = $this->listedcounts[(int)$group->id] ?? 0;
+        if ($count === 0) {
             return null;
         }
 
@@ -600,7 +609,7 @@ class selection {
         );
 
         $names = [];
-        foreach (choicegroup_filter_visible_members($group, $members) as $member) {
+        foreach (choicegroup_filter_visible_members($group, $members, $this->cm) as $member) {
             $names[] = ['name' => fullname($member)];
         }
 
@@ -654,35 +663,12 @@ class selection {
     }
 
     /**
-     * Enrolled member counts of every option group, in one query.
-     *
-     * The same members get_enrolled_users() lists for a group (active only when onlyactive is set), which is what
-     * the table layout counts.
+     * The seats taken in every option group, in one query; see choicegroup_count_taken() for who takes one.
      *
      * @return int[] By group id
      */
     private function get_counts(): array {
-        global $DB;
-
-        if ($this->counts !== null) {
-            return $this->counts;
-        }
-
-        $this->counts = [];
-        if (!$this->groups) {
-            return $this->counts;
-        }
-
-        [$enrolsql, $enrolparams] = get_enrolled_sql($this->coursecontext, '', 0, !empty($this->choicegroup->onlyactive));
-        [$insql, $inparams] = $DB->get_in_or_equal(array_keys($this->groups), SQL_PARAMS_NAMED, 'cggrp');
-        $sql = "SELECT gm.groupid, COUNT(gm.userid) AS members
-                  FROM {groups_members} gm
-                  JOIN ($enrolsql) eu ON eu.id = gm.userid
-                 WHERE gm.groupid $insql
-              GROUP BY gm.groupid";
-        foreach ($DB->get_records_sql_menu($sql, $enrolparams + $inparams) as $groupid => $members) {
-            $this->counts[(int)$groupid] = (int)$members;
-        }
+        $this->counts ??= choicegroup_count_taken($this->choicegroup, array_keys($this->groups));
 
         return $this->counts;
     }

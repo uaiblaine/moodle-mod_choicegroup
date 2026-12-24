@@ -57,6 +57,10 @@ define(['core/notification', 'core/str'], function(Notification, Str) {
             // Store original indexes states.
             Array.from(availableSelect.options).forEach((opt, index) => {
                 opt.dataset.originalIndex = index;
+                if (opt.classList.contains('group')) {
+                    // The limit is written after the name, and a name can hold a bracket of its own.
+                    opt.dataset.groupname = opt.text;
+                }
             });
 
             // On form load.
@@ -326,7 +330,7 @@ define(['core/notification', 'core/str'], function(Notification, Str) {
 
                 const sortedOptions = Array.from(selectedSelect.options).sort((a, b) => {
                     if (sortBy === 'name') {
-                        return a.text.localeCompare(b.text);
+                        return getGroupNameWithoutLimitText(a).localeCompare(getGroupNameWithoutLimitText(b));
                     } else if (sortBy === 'timecreated') {
                         // Assumes timecreated is stored as a data attribute.
                         const timeA = Number(a.dataset.timecreated || 0);
@@ -370,12 +374,7 @@ define(['core/notification', 'core/str'], function(Notification, Str) {
              * @returns {string}
              */
             function getGroupNameWithoutLimitText(group) {
-                var indexOfLimitText = group.text.indexOf('(');
-                if (indexOfLimitText !== -1) {
-                    return group.text.substring(0, indexOfLimitText);
-                } else {
-                    return group.text;
-                }
+                return group.dataset.groupname ?? group.text;
             }
 
             /**

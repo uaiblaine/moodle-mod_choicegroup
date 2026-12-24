@@ -95,4 +95,82 @@ final class mobile_test extends \advanced_testcase {
         $html = mobile::mobile_course_view($args)['templates'][0]['html'];
         $this->assertStringContainsString('plugin.mod_choicegroup.members/', $html);
     }
+
+    /**
+     * A group name with an ampersand is escaped once in the app's page.
+     *
+     * @param int $appversioncode The app version
+     * @return void
+     */
+    #[DataProvider('app_versions')]
+    public function test_group_names_are_escaped_once(int $appversioncode): void {
+        global $PAGE;
+
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $group = $generator->create_group(['courseid' => $course->id, 'name' => 'R&D < 5']);
+        $this->setUser($generator->create_and_enrol($course, 'student'));
+        foreach ([0, 1] as $multiple) {
+            $module = $generator->create_module('choicegroup', [
+                'course' => $course->id,
+                'groups' => [$group->id],
+                'multipleenrollmentspossible' => $multiple,
+            ]);
+            $args = ['cmid' => $module->cmid, 'courseid' => $course->id, 'appversioncode' => $appversioncode];
+            // Each request of the app has a page of its own.
+            $PAGE = new \moodle_page();
+            $html = mobile::mobile_course_view($args)['templates'][0]['html'];
+            $this->assertStringContainsString('R&amp;D &lt; 5', $html);
+            $this->assertStringNotContainsString('&amp;amp;', $html);
+        }
+    }
+
+    /**
+     * The app says why a choice held by another component's group cannot change, instead of failing on save.
+     *
+     * @return void
+     */
+    public function test_a_reserved_single_choice_is_explained(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $group = $generator->create_group(['courseid' => $course->id, 'name' => 'Class A']);
+        $module = $generator->create_module('choicegroup', [
+            'course' => $course->id,
+            'groups' => [$group->id],
+            'allowupdate' => 1,
+        ]);
+        $student = $generator->create_and_enrol($course, 'student');
+        groups_add_member($group->id, $student->id, 'enrol_cohort', 1);
+        $this->setUser($student);
+        $args = ['cmid' => $module->cmid, 'courseid' => $course->id, 'appversioncode' => 44000];
+
+        $html = mobile::mobile_course_view($args)['templates'][0]['html'];
+        $this->assertStringContainsString(get_string('membershipreserved', 'choicegroup', 'Class A'), $html);
+        $this->assertStringNotContainsString('submitResponses()', $html);
+
+        // Control: a membership of the user's own can be changed.
+        $DB->set_field('groups_members', 'component', '', ['groupid' => $group->id, 'userid' => $student->id]);
+        $html = mobile::mobile_course_view($args)['templates'][0]['html'];
+        $this->assertStringContainsString('submitResponses()', $html);
+    }
+
+    /**
+     * The offline sync of a choice registers its promise, so a second sync started meanwhile waits for the first.
+     *
+     * @return void
+     */
+    public function test_an_ongoing_sync_is_registered(): void {
+        global $CFG;
+
+        $script = file_get_contents($CFG->dirroot . '/mod/choicegroup/mobile/js/latest/init.js');
+        $this->assertSame(1, preg_match('/\n    syncChoiceGroup\(id, siteId\) \{.*?\n    \}\n/s', $script, $matches));
+        $this->assertStringContainsString('return this.addOngoingSync(id, syncPromise, siteId);', $matches[0]);
+        // The one statement at its own level that leaves the function before that line is the ongoing sync's.
+        $this->assertStringContainsString('const syncPromise = choiceGroupOffline.getResponse(id, siteId)', $matches[0]);
+        $this->assertSame(1, preg_match_all('/^            return /m', $matches[0]));
+    }
 }

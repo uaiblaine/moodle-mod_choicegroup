@@ -1,0 +1,1 @@
+s/groups_get_activity_groupmode\(\$cm\) == SEPARATEGROUPS &&\n(\s+!has_capability\('moodle\/site:accessallgroups', context_module::instance\(\$cm->id\)\) &&\n\s+!groups_is_member)/false \&\&\n$1/ or die "s55 did not match";

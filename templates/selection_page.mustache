@@ -66,78 +66,84 @@
     }
 }}
 <div class="mod_choicegroup-selection" id="{{uniqid}}" data-region="mod_choicegroup-selection">
+    {{#instructions}}
+        <p class="mod_choicegroup-instructions" id="{{uniqid}}-instructions">{{instructions}}</p>
+    {{/instructions}}
+    {{#hastoolbar}}
+        <section class="mod_choicegroup-toolbar" data-region="toolbar" aria-label="{{#str}}cardsearchandfilter, choicegroup{{/str}}">
+            <div class="mod_choicegroup-toolbar-top">
+                {{#search}}
+                    <div class="mod_choicegroup-toolbar-search">
+                        <label class="form-label" for="{{uniqid}}-search">{{#str}}cardsearch, choicegroup{{/str}}</label>
+                        <input class="form-control" type="search" id="{{uniqid}}-search" data-region="search" autocomplete="off">
+                    </div>
+                {{/search}}
+                {{#haspanel}}
+                    <button type="button" class="btn btn-outline-primary mod_choicegroup-filters-toggle" data-action="toggle-filters" aria-expanded="false" aria-controls="{{uniqid}}-filters">
+                        {{#str}}cardfilters, choicegroup{{/str}}
+                        <span class="mod_choicegroup-filters-count" data-region="filter-count" hidden></span>
+                    </button>
+                {{/haspanel}}
+            </div>
+            {{#haspanel}}
+                <div class="mod_choicegroup-filters-panel" id="{{uniqid}}-filters" data-region="filters-panel">
+                    <div class="mod_choicegroup-toolbar-fields">
+                        {{#filters}}
+                            <div class="mod_choicegroup-toolbar-field">
+                                <label class="form-label" for="{{uniqid}}-filter-{{shortname}}">{{label}}</label>
+                                <select class="form-select mod_choicegroup-toolbar-select" id="{{uniqid}}-filter-{{shortname}}" data-region="filter" data-shortname="{{shortname}}">
+                                    <option value="">{{#str}}cardfilterall, choicegroup{{/str}}</option>
+                                    {{#options}}
+                                        <option value="{{value}}">{{label}}</option>
+                                    {{/options}}
+                                </select>
+                            </div>
+                        {{/filters}}
+                        {{#hasgroupings}}
+                            <div class="mod_choicegroup-toolbar-field">
+                                <label class="form-label" for="{{uniqid}}-grouping">{{#str}}grouping, group{{/str}}</label>
+                                <select class="form-select mod_choicegroup-toolbar-select" id="{{uniqid}}-grouping" data-region="grouping">
+                                    <option value="0">{{#str}}cardfilterall, choicegroup{{/str}}</option>
+                                    {{#groupings}}
+                                        <option value="{{id}}">{{name}}</option>
+                                    {{/groupings}}
+                                </select>
+                            </div>
+                        {{/hasgroupings}}
+                        {{#hassorts}}
+                            <div class="mod_choicegroup-toolbar-field">
+                                <label class="form-label" for="{{uniqid}}-sort">{{#str}}cardsort, choicegroup{{/str}}</label>
+                                <select class="form-select mod_choicegroup-toolbar-select" id="{{uniqid}}-sort" data-region="sort">
+                                    {{#sorts}}
+                                        <option value="{{value}}">{{label}}</option>
+                                    {{/sorts}}
+                                </select>
+                            </div>
+                        {{/hassorts}}
+                    </div>
+                    {{#freefilter}}
+                        <div class="form-check mt-2">
+                            <input class="form-check-input" type="checkbox" id="{{uniqid}}-free" data-region="onlyfree">
+                            <label class="form-check-label" for="{{uniqid}}-free">{{#str}}cardonlyfree, choicegroup{{/str}}</label>
+                        </div>
+                    {{/freefilter}}
+                </div>
+            {{/haspanel}}
+            <div class="mod_choicegroup-toolbar-line">
+                <span class="mod_choicegroup-toolbar-status" data-region="found" aria-live="polite">{{found}}</span>
+                <button type="button" class="btn btn-link p-0" data-action="clear" hidden>{{#str}}cardclearfilters, choicegroup{{/str}}</button>
+            </div>
+        </section>
+    {{/hastoolbar}}
+    <div class="visually-hidden" role="status" data-region="announcement"></div>
     <form method="post" action="{{actionurl}}" data-region="selection-form">
         <input type="hidden" name="sesskey" value="{{sesskey}}">
         <input type="hidden" name="id" value="{{cmid}}">
-        {{#instructions}}
-            <p class="mod_choicegroup-instructions" id="{{uniqid}}-instructions">{{instructions}}</p>
-        {{/instructions}}
-        {{#hastoolbar}}
-            <section class="mod_choicegroup-toolbar" data-region="toolbar" aria-label="{{#str}}cardsearchandfilter, choicegroup{{/str}}">
-                <div class="mod_choicegroup-toolbar-top">
-                    {{#search}}
-                        <div class="mod_choicegroup-toolbar-search">
-                            <label class="form-label" for="{{uniqid}}-search">{{#str}}cardsearch, choicegroup{{/str}}</label>
-                            <input class="form-control" type="search" id="{{uniqid}}-search" data-region="search" autocomplete="off">
-                        </div>
-                    {{/search}}
-                    {{#haspanel}}
-                        <button type="button" class="btn btn-outline-primary mod_choicegroup-filters-toggle" data-action="toggle-filters" aria-expanded="false" aria-controls="{{uniqid}}-filters">
-                            {{#str}}cardfilters, choicegroup{{/str}}
-                            <span class="mod_choicegroup-filters-count" data-region="filter-count" hidden></span>
-                        </button>
-                    {{/haspanel}}
-                </div>
-                {{#haspanel}}
-                    <div class="mod_choicegroup-filters-panel" id="{{uniqid}}-filters" data-region="filters-panel">
-                        <div class="mod_choicegroup-toolbar-fields">
-                            {{#filters}}
-                                <div class="mod_choicegroup-toolbar-field">
-                                    <label class="form-label" for="{{uniqid}}-filter-{{shortname}}">{{label}}</label>
-                                    <select class="form-select mod_choicegroup-toolbar-select" id="{{uniqid}}-filter-{{shortname}}" data-region="filter" data-shortname="{{shortname}}">
-                                        <option value="">{{#str}}cardfilterall, choicegroup{{/str}}</option>
-                                        {{#options}}
-                                            <option value="{{value}}">{{label}}</option>
-                                        {{/options}}
-                                    </select>
-                                </div>
-                            {{/filters}}
-                            {{#hasgroupings}}
-                                <div class="mod_choicegroup-toolbar-field">
-                                    <label class="form-label" for="{{uniqid}}-grouping">{{#str}}grouping, group{{/str}}</label>
-                                    <select class="form-select mod_choicegroup-toolbar-select" id="{{uniqid}}-grouping" data-region="grouping">
-                                        <option value="0">{{#str}}cardfilterall, choicegroup{{/str}}</option>
-                                        {{#groupings}}
-                                            <option value="{{id}}">{{name}}</option>
-                                        {{/groupings}}
-                                    </select>
-                                </div>
-                            {{/hasgroupings}}
-                            {{#hassorts}}
-                                <div class="mod_choicegroup-toolbar-field">
-                                    <label class="form-label" for="{{uniqid}}-sort">{{#str}}cardsort, choicegroup{{/str}}</label>
-                                    <select class="form-select mod_choicegroup-toolbar-select" id="{{uniqid}}-sort" data-region="sort">
-                                        {{#sorts}}
-                                            <option value="{{value}}">{{label}}</option>
-                                        {{/sorts}}
-                                    </select>
-                                </div>
-                            {{/hassorts}}
-                        </div>
-                        {{#freefilter}}
-                            <div class="form-check mt-2">
-                                <input class="form-check-input" type="checkbox" id="{{uniqid}}-free" data-region="onlyfree">
-                                <label class="form-check-label" for="{{uniqid}}-free">{{#str}}cardonlyfree, choicegroup{{/str}}</label>
-                            </div>
-                        {{/freefilter}}
-                    </div>
-                {{/haspanel}}
-                <div class="mod_choicegroup-toolbar-line">
-                    <span class="mod_choicegroup-toolbar-status" data-region="found" aria-live="polite">{{found}}</span>
-                    <button type="button" class="btn btn-link p-0" data-action="clear" hidden>{{#str}}cardclearfilters, choicegroup{{/str}}</button>
-                </div>
-            </section>
-        {{/hastoolbar}}
+        <div data-region="kept">
+            {{#kept}}
+                <input type="hidden" name="{{name}}" value="{{value}}">
+            {{/kept}}
+        </div>
         <fieldset class="mod_choicegroup-cards-fieldset"{{#instructions}} aria-describedby="{{uniqid}}-instructions"{{/instructions}}>
             <legend class="visually-hidden">{{#str}}cardgroups, choicegroup{{/str}}</legend>
             <div class="mod_choicegroup-cards" data-region="cards">
@@ -151,15 +157,10 @@
             <span data-region="shown">{{shown}}</span>
             <button type="button" class="btn btn-outline-primary" data-action="more"{{^hasmore}} hidden{{/hasmore}}>{{#str}}cardloadmore, choicegroup{{/str}}</button>
         </div>
-        <div data-region="kept">
-            {{#kept}}
-                <input type="hidden" name="{{name}}" value="{{value}}">
-            {{/kept}}
-        </div>
         {{#canchoose}}
             <div class="mod_choicegroup-savebar">
                 <div class="mod_choicegroup-savebar-status">
-                    <span data-region="counter">{{counter}}</span>
+                    <span data-region="counter" tabindex="-1">{{counter}}</span>
                     {{#multiple}}
                         <ul class="mod_choicegroup-chips" data-region="chips" aria-label="{{#str}}yourselection, choicegroup{{/str}}"></ul>
                     {{/multiple}}

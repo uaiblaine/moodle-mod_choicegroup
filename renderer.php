@@ -73,6 +73,7 @@ class mod_choicegroup_renderer extends plugin_renderer_base {
             ($showresults == CHOICEGROUP_SHOWRESULTS_AFTER_CLOSE && !$choicegroupopen);
         $showmembers = $showresultscolumns && $publish == CHOICEGROUP_PUBLISH_NAMES;
 
+        $cm = get_coursemodule_from_id('choicegroup', $coursemoduleid, 0, false, MUST_EXIST);
         $availableoption = count($options['options']);
         $i = 0;
         $mappings = [];
@@ -108,19 +109,23 @@ class mod_choicegroup_renderer extends plugin_renderer_base {
             }
 
             $context = \context_course::instance($group->courseid);
-            // The count is the group's real size (the limit applies to every member); the names follow core's group
-            // visibility, so a member of a group whose membership is hidden is not listed to everyone.
-            $userfields = 'u.id' . \core_user\fields::for_name()->get_sql('u')->selects;
-            $groupmembers = get_enrolled_users($context, '', $group->id, $userfields, 'u.lastname, u.firstname', 0, 0, $onlyactive);
+            // The count is the option's own ({@see choicegroup_count_taken()}); the names follow core's group visibility
+            // and separate groups, so a member the viewer may not see is counted and not listed.
+            $groupmembers = [];
+            if ($showmembers) {
+                $userfields = 'u.id' . \core_user\fields::for_name()->get_sql('u')->selects;
+                $sort = 'u.lastname, u.firstname';
+                $groupmembers = get_enrolled_users($context, '', $group->id, $userfields, $sort, 0, 0, $onlyactive);
+            }
             $groupmembersnames = [];
-            foreach (choicegroup_filter_visible_members($group, $groupmembers) as $groupmember) {
+            foreach (choicegroup_filter_visible_members($group, $groupmembers, $cm) as $groupmember) {
                 // The template escapes the name: it goes in plain.
                 $groupmembersnames[] = ['name' => fullname($groupmember), 'first' => !$groupmembersnames];
             }
 
             $full = false;
             if (
-                !empty($option->attributes->disabled) || ($limitanswers && count($groupmembers) >= $option->maxanswers) &&
+                !empty($option->attributes->disabled) || ($limitanswers && $option->countanswers >= $option->maxanswers) &&
                 empty($option->attributes->checked)
             ) {
                 $full = true;
@@ -156,7 +161,7 @@ class mod_choicegroup_renderer extends plugin_renderer_base {
                 'inputtype' => $option->attributes->type,
                 'checked' => !empty($option->attributes->checked),
                 'disabled' => !empty($option->attributes->disabled),
-                'count' => count($groupmembers),
+                'count' => $option->countanswers,
                 'maxanswers' => $option->maxanswers,
                 'members' => $groupmembersnames,
             ];
@@ -394,7 +399,7 @@ class mod_choicegroup_renderer extends plugin_renderer_base {
 
                     $users[] = [
                         'checkbox' => $candelete && $optionid > 0,
-                        'grpsmemberid' => $user->grpsmemberid,
+                        'grpsmemberid' => $user->grpsmemberid ?? 0,
                         'picture' => $this->output->user_picture($user, ['courseid' => $choicegroups->courseid]),
                         'profileurl' => (new moodle_url(
                             '/user/view.php',

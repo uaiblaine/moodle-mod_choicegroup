@@ -39,16 +39,9 @@ class dates extends activity_dates {
      * @return array
      */
     protected function get_dates(): array {
-
-        $course = get_course($this->cm->course);
-        $context = \context_module::instance($this->cm->id);
-
-        [$course, $module] = get_course_and_cm_from_cmid($this->cm->id);
-
-        $choicegroup = choicegroup_get_choicegroup($module->instance);
-
-        $timeopen = $choicegroup->timeopen ?? null;
-        $timeclose = $choicegroup->timeclose ?? null;
+        // The course page asks for the dates of every activity: they are in the course cache, which leaves out a zero date.
+        $timeopen = $this->cm->customdata['timeopen'] ?? null;
+        $timeclose = $this->cm->customdata['timeclose'] ?? null;
 
         $now = time();
         $dates = [];

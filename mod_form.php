@@ -190,14 +190,15 @@ class mod_choicegroup_mod_form extends moodleform_mod {
                 <div class="tablecontainer">
                 <table class="table-reboot">
                     <tr class="row">
-                        <th class="col-lg-7">' . get_string('available_groups', 'choicegroup') . '</th>
-                        <th class="col-lg-5">' . get_string('selected_groups', 'choicegroup') . '</th>
+                        <th class="col-lg-7" id="availablegroups_label">' . get_string('available_groups', 'choicegroup') . '</th>
+                        <th class="col-lg-5" id="selectedgroups_label">' . get_string('selected_groups', 'choicegroup') . '</th>
                     </tr>
                     <tr class="row">
                         <td style="vertical-align: top" class="col-5">');
         $mform->addHelpButton('groups', 'choicegroupoptions', 'choicegroup');
 
-        $mform->addElement('html', '<select class="col-12" id="availablegroups" name="availableGroups" multiple size=10>');
+        $mform->addElement('html', '<select class="col-12" id="availablegroups" name="availableGroups" ' .
+            'aria-labelledby="availablegroups_label" multiple size=10>');
         foreach ($groupings as $groupingid => $grouping) {
             // Find all linked groups to this grouping.
             if (isset($grouping->linkedGroupsIDs)) {
@@ -237,7 +238,8 @@ class mod_choicegroup_mod_form extends moodleform_mod {
             '</button><div><button name="remove" type="button" id="removeGroupButton" class="btn btn-secondary mt-1">' .
             get_string('del', 'choicegroup') . '</button></div></td>');
         $mform->addElement('html', '<td style="vertical-align: top" class="col-5">
-    <select class="col-12" id="id_selectedGroups" name="selectedGroups" multiple size=10></select>
+    <select class="col-12" id="id_selectedGroups" name="selectedGroups" aria-labelledby="selectedgroups_label"
+        multiple size=10></select>
     <div id="fitem_id_limit_0" class="fitem fitem_ftext" style="display:none">
         <div>
             <label for="ui_limit_input" id="label_for_limit_ui">' . get_string('set_limit_for_group', 'choicegroup') . ' </label>
@@ -481,8 +483,10 @@ class mod_choicegroup_mod_form extends moodleform_mod {
 
         // Set up completion section even if checkbox is not ticked.
         if (!empty($data->completionunlocked)) {
-            if (empty($data->completionsubmit)) {
-                $data->completionsubmit = 0;
+            // The default completion form names the rule with a suffix.
+            $completionsubmit = 'completionsubmit' . $this->get_suffix();
+            if (empty($data->$completionsubmit)) {
+                $data->$completionsubmit = 0;
             }
         }
     }
@@ -505,6 +509,7 @@ class mod_choicegroup_mod_form extends moodleform_mod {
             $errors['timeopen'] = get_string('activitydate:closingbeforeopening', 'choicegroup');
         }
 
+        $validgroupids = [];
         if (count($groupids) < 1) {
             $errors['groups'] = get_string('fillinatleastoneoption', 'choicegroup');
         } else {
@@ -521,6 +526,14 @@ class mod_choicegroup_mod_form extends moodleform_mod {
             $max = (int)($data['maxenrollments'] ?? 0);
             if ($min > 0 && $max > 0 && $min > $max) {
                 $errors['minenrollments'] = get_string('minenrollments_exceeds_max', 'choicegroup');
+            } else if ($min > count($validgroupids) && !isset($errors['groups'])) {
+                $errors['minenrollments'] = get_string('minenrollments_exceeds_groups', 'choicegroup', count($validgroupids));
+            }
+
+            foreach (['minenrollments' => $min, 'maxenrollments' => $max] as $field => $value) {
+                if ($value < 0) {
+                    $errors[$field] = get_string('enrollmentsnegative', 'choicegroup');
+                }
             }
         }
 
@@ -575,6 +588,6 @@ class mod_choicegroup_mod_form extends moodleform_mod {
      * @return bool
      */
     public function completion_rule_enabled($data) {
-        return !empty($data['completionsubmit']);
+        return !empty($data['completionsubmit' . $this->get_suffix()]);
     }
 }
