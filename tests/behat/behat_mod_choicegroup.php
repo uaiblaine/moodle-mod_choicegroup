@@ -27,6 +27,8 @@
 
 require_once(__DIR__ . '/../../../../lib/behat/behat_base.php');
 
+use Behat\Mink\Exception\ExpectationException;
+
 /**
  * Steps definitions related to mod_choicegroup.
  *
@@ -48,6 +50,45 @@ class behat_mod_choicegroup extends behat_base {
             input.dispatchEvent(new Event('input', {bubbles: true}));
             input.dispatchEvent(new Event('change', {bubbles: true}));
         ");
+    }
+
+    /**
+     * Search the cards while the server does not answer, and close the error the page shows.
+     *
+     * One step for all of it: core fails every step that ends with an error dialogue on the page.
+     *
+     * @Given the choicegroup card search for :text fails
+     * @param string $text What to search for
+     */
+    public function the_choicegroup_card_search_for_fails(string $text): void {
+        $text = json_encode($text);
+        $this->execute_script("
+            window.choicegroupFetch = window.fetch;
+            window.fetch = (...args) => String(args[0]).includes('mod_choicegroup_get_cards')
+                ? Promise.reject(new TypeError('Failed to fetch'))
+                : window.choicegroupFetch(...args);
+            const search = document.querySelector('[data-region=\"search\"]');
+            search.value = {$text};
+            search.dispatchEvent(new Event('input', {bubbles: true}));
+        ");
+
+        $error = "document.querySelector('[data-rel=\"fatalerror\"]')";
+        $this->spin(
+            fn() => $this->evaluate_script("return {$error} !== null"),
+            false,
+            false,
+            new ExpectationException('The search did not fail', $this->getSession())
+        );
+        $this->execute_script("
+            window.fetch = window.choicegroupFetch;
+            {$error}.closest('.moodle-dialogue').querySelector('.closebutton').click();
+        ");
+        $this->spin(
+            fn() => $this->evaluate_script("return {$error} === null"),
+            false,
+            false,
+            new ExpectationException('The error dialogue did not close', $this->getSession())
+        );
     }
 
     /**

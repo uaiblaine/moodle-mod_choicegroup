@@ -126,7 +126,8 @@ release 1.54 (545204a, version 2026111003) on 2026-12-03 and with upstream `mast
 - Choosing a group in core's group menu no longer narrows the options of the page to that group: saving then
   removed the student's other choices. The menu still picks whose responses are read.
 - Enter in the search box of the cards searches at once; it saved the card picked so far.
-- "Load more" pressed while a search is on its way no longer leaves the earlier cards under the new count.
+- "Load more" pressed while a search is on its way, or after one that failed, no longer leaves the earlier cards
+  under the new count: it asks the search again.
 - The cards announce the counter, the limit message and the cards just loaded, and the keyboard focus stays in
   the save bar when a chip is removed and goes to the first new card when the last page loads. The table's
   limit message is announced too.

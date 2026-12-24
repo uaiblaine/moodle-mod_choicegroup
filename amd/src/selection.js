@@ -109,8 +109,8 @@ export const init = (rootid, config) => {
     const names = new Map(config.chosennames.map((choice) => [Number(choice.optionid), choice.name]));
     let total = config.total;
     let request = 0;
-    // The ticket of the search that is about to replace the cards, 0 when none is.
-    let replacing = 0;
+    // The toolbar the cards on the page answer to, as readToolbar() gives it. The server renders the first page with nothing set.
+    let answered = JSON.stringify({query: '', filters: [], onlyfree: false, sort: 'default', grouping: 0});
 
     const getCardInput = (optionid) => cards.querySelector(`${SELECTORS.input}[value="${optionid}"]`);
 
@@ -293,20 +293,17 @@ export const init = (rootid, config) => {
     /**
      * Load cards from the server.
      *
-     * @param {boolean} append Add to the cards shown instead of replacing them
+     * @param {boolean} more Add to the cards shown, unless they do not answer to the toolbar (a search on its way, or failed)
      */
-    const load = async(append) => {
-        if (append && replacing) {
-            // The cards on the page are not the ones the toolbar asks for: there is nothing to add to yet.
-            return;
-        }
-
+    const load = async(more) => {
         const ticket = ++request;
-        const shown = cards.querySelectorAll(SELECTORS.card).length;
-        replacing = append ? 0 : ticket;
-        const args = Object.assign(readToolbar(), {
+        const toolbar = readToolbar();
+        const asked = JSON.stringify(toolbar);
+        const append = more && asked === answered;
+        const shown = append ? cards.querySelectorAll(SELECTORS.card).length : 0;
+        const args = Object.assign(toolbar, {
             cmid: config.cmid,
-            offset: append ? shown : 0,
+            offset: shown,
             limit: config.perpage,
         });
 
@@ -324,15 +321,16 @@ export const init = (rootid, config) => {
             // The server renders the cards from its own template, so the HTML is trusted.
             cards.insertAdjacentHTML('beforeend', response.cards.map((card) => card.html).join(''));
             total = response.total;
+            answered = asked;
             syncInputs();
             markTruncated(cards);
-            const more = root.querySelector(SELECTORS.more);
-            const focused = document.activeElement === more;
+            const button = root.querySelector(SELECTORS.more);
+            const focused = document.activeElement === button;
             await updateCounts();
-            if (append) {
+            if (more) {
                 announce(root.querySelector(SELECTORS.shown).textContent);
                 const first = cards.querySelectorAll(SELECTORS.card)[shown];
-                if (focused && more.hidden && first) {
+                if (focused && button.hidden && first) {
                     // The pressed button is gone with the last page: go on from the first card it added.
                     first.querySelector(`${SELECTORS.input}:not(:disabled), ${SELECTORS.detailsButton}`).focus();
                 }
@@ -342,9 +340,6 @@ export const init = (rootid, config) => {
         } finally {
             if (ticket === request) {
                 root.removeAttribute('aria-busy');
-            }
-            if (ticket === replacing) {
-                replacing = 0;
             }
         }
     };

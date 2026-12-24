@@ -107,3 +107,21 @@ Feature: Choose a group from the card layout
     When I click on "Remove Alpha from the selection" "button"
     Then I should see "1 selected"
     And the focused element is "Remove Bravo from the selection" "button"
+
+  @javascript
+  Scenario: Load more after a search that failed asks the search again
+    Given the following "activities" exist:
+      | activity    | name           | course | idnumber     | groups         | selectionlayout | searchmode | cardsperpage |
+      | choicegroup | Group choice 2 | C1     | choicegroup2 | C1G1,C1G2,C1G3 | 1               | 1          | 1            |
+    And I am on the "Group choice 2" "choicegroup activity" page logged in as student1
+    And I press "Load more"
+    And I should see "Showing 2 of 3 groups"
+    And the choicegroup card search for "r" fails
+    And I should see "Showing 2 of 3 groups"
+    When I press "Load more"
+    Then I should see "Showing 1 of 2 groups"
+    And I should see "Bravo" in the ".mod_choicegroup-cards" "css_element"
+    And I should not see "Alpha" in the ".mod_choicegroup-cards" "css_element"
+    And I press "Load more"
+    And I should see "Showing 2 of 2 groups"
+    And I should see "Charlie" in the ".mod_choicegroup-cards" "css_element"
