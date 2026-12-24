@@ -131,57 +131,58 @@ class manager {
     public function count_all_users(
         array $groupids = [],
     ): int {
-        if (!has_capability('mod/choicegroup:choose', $this->context)) {
-            return 0;
+        return count($this->get_users_who_can_choose($groupids));
+    }
+
+    /**
+     * The users both numbers of the overview count: enrolled, able to choose, active ones only when onlyactive is set.
+     *
+     * @param int[] $groupids the group identifiers to filter by, empty array means no filtering
+     * @return array user records keyed by user id; empty when the current user may not read the responses
+     */
+    private function get_users_who_can_choose(array $groupids): array {
+        if (!has_capability('mod/choicegroup:readresponses', $this->context)) {
+            return [];
         }
 
-        // Get all users with the capability to choose in this context.
-        $users = get_users_by_capability($this->context, 'mod/choicegroup:choose', 'u.id');
-
-        if (empty($users)) {
-            return 0;
+        $users = get_enrolled_users(
+            $this->context,
+            'mod/choicegroup:choose',
+            0,
+            'u.id',
+            'u.id',
+            0,
+            0,
+            !empty($this->instance->onlyactive)
+        );
+        if (!$users || empty($groupids)) {
+            return $users;
         }
 
-        // No group filtering requested: simply count users with the capability.
-        if (empty($groupids)) {
-            return count($users);
-        }
-
-        // With group filtering: count users that are in any of the requested groups
+        // With group filtering: keep the users that are in any of the requested groups
         // or that are not in any group (group 0 semantics).
-        $groupids = array_unique($groupids);
-        $count = 0;
-        foreach ($users as $userid => $unused) {
-            $usergroups = groups_get_user_groups($this->course->id, $userid);
-            $ug = isset($usergroups[0]) ? $usergroups[0] : [];
-            if (!empty(array_intersect($ug, $groupids)) || empty($ug)) {
-                $count++;
-            }
-        }
-
-        return $count;
+        return array_filter($users, function ($user) use ($groupids) {
+            $ug = groups_get_user_groups($this->course->id, $user->id)[0] ?? [];
+            return empty($ug) || array_intersect($ug, $groupids);
+        });
     }
 
     /**
      * Return the count of users who have chosen a group in this choicegroup, that the current user can see.
      *
-     * @param int[] $groupids Not used: the count follows the activity group mode, not this filter
+     * @param int[] $groupids the group identifiers to filter by, empty array means no filtering
      * @return int the number of answers that the user can see
      */
     public function count_all_users_answered(
         array $groupids = [],
     ): int {
-        if (!has_capability('mod/choicegroup:readresponses', $this->context)) {
+        $users = $this->get_users_who_can_choose($groupids);
+        if (!$users) {
             return 0;
         }
-        // Check to see if groups are being used in this choicegroup.
-        $groupmode = groups_get_activity_groupmode($this->cm);
 
-        if ($groupmode) {
-            groups_get_activity_group($this->cm, true);
-        }
-
-        $allresponses = choicegroup_get_response_data($this->instance, $this->cm, $groupmode, 'no');
+        // Every group's responses: the users above decide who counts, so both numbers are about the same people.
+        $allresponses = choicegroup_get_response_data($this->instance, $this->cm, 0, !empty($this->instance->onlyactive));
         // Users, not memberships: with multiple enrolments (or a membership added by hand) a user sits in several
         // option groups, and the overview sets this count against a count of users.
         $respondents = [];
@@ -193,6 +194,6 @@ class manager {
             }
         }
 
-        return count($respondents);
+        return count(array_intersect_key($respondents, $users));
     }
 }

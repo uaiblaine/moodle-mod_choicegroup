@@ -54,7 +54,14 @@ Group custom fields (*Site administration > Courses > Groups > Group custom fiel
 students only in the activities whose teacher picks them, per field, as a filter, a tag on the
 card or a line in the details. The seat counts and member names follow *Publish results*,
 *Privacy of results* and each group's own visibility: the card settings can hide them, never show
-more.
+more. In a course that uses separate groups, a student without `moodle/site:accessallgroups` sees only
+the names of the people they share a group with; the counts stay.
+
+With limited answers every member of a group takes a seat, a suspended one too: the seat is theirs again
+when the enrolment is.
+
+A group whose membership another component manages (a cohort sync, for example) cannot be left from the
+activity: that component would add the student again.
 
 ## Data the plugin keeps
 

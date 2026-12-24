@@ -100,6 +100,13 @@ class mobile {
                 || !is_enrolled($context, null, 'mod/choicegroup:choose')
             );
 
+        // A single choice whose group belongs to another component cannot change: say so instead of failing on save.
+        $reserved = choicegroup_get_reserved_groups($choicegroup, $USER->id);
+        if ($reserved && !$choicegroup->multipleenrollmentspossible && !$choicegroup->alloptionsdisabled) {
+            $choicegroup->alloptionsdisabled = true;
+            $choicegroup->message = get_string('membershipreserved', 'choicegroup', implode(', ', $reserved));
+        }
+
         // Get choicegroup options from external.
         try {
             $returnedoptions = mod_choicegroup_external::get_choicegroup_options(

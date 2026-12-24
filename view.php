@@ -300,13 +300,28 @@ if (!empty($choicegroup->timeopen) && $choicegroup->timeopen > $timenow) {
     $choicegroupopen = false;
 }
 
+// A group whose membership belongs to another component cannot be left here: say so before the user tries. A single
+// choice held by such a group cannot change at all.
+$reserved = isloggedin() ? choicegroup_get_reserved_groups($choicegroup, $USER->id) : [];
+if ($reserved && $choicegroupopen && $choicegroup->allowupdate) {
+    echo $OUTPUT->notification(
+        get_string('membershipreserved', 'choicegroup', s(implode(', ', $reserved))),
+        \core\output\notification::NOTIFY_INFO,
+        false
+    );
+}
+$choicelocked = $reserved && $choicegroup->multipleenrollmentspossible != 1;
+
 $options = choicegroup_prepare_options($choicegroup, $USER, $cm, $allresponses);
 $renderer = $PAGE->get_renderer('mod_choicegroup');
 
 if ((int)$choicegroup->selectionlayout === \mod_choicegroup\local\selection::LAYOUT_CARDS) {
     // The cards decide for themselves whether the viewer may choose (open, enrolled, allowupdate).
     echo $renderer->display_selection_cards($choicegroup, $cm);
-} else if ((!$current || $choicegroup->allowupdate) && $choicegroupopen && is_enrolled($context, null, 'mod/choicegroup:choose')) {
+} else if (
+    (!$current || $choicegroup->allowupdate) && !$choicelocked && $choicegroupopen &&
+    is_enrolled($context, null, 'mod/choicegroup:choose')
+) {
     // They haven't made their choicegroup yet or updates allowed and choicegroup is open.
 
     echo $renderer->display_options(

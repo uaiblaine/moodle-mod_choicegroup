@@ -436,7 +436,7 @@ class AddonModChoiceGroupSyncProvider extends this.CoreSyncBaseProvider {
             };
 
             // Get the data to synchronize.
-            return choiceGroupOffline.getResponse(id, siteId).catch(() => {
+            const syncPromise = choiceGroupOffline.getResponse(id, siteId).catch(() => {
                 // No offline data found, return empty object.
                 return {};
             }).then((data) => {

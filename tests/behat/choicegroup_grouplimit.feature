@@ -66,3 +66,19 @@ Feature: Use the choicegroup activity with groups limits
     And I press "Save and return to course"
     When I am on the "Group choice 1" "choicegroup activity editing" page logged in as teacher1
     Then I should see "A(3)"
+
+  @javascript
+  Scenario: Group names with brackets stay whole in the settings form
+    Given the following "groups" exist:
+      | name    | course | idnumber |
+      | Lab (A) | C1     | C1G5     |
+      | Lab (B) | C1     | C1G6     |
+    And I am on the "Group choice 1" "choicegroup activity editing" page logged in as teacher1
+    And I set the field "Limit the number of responses allowed" to "Enable"
+    When I set the field "availablegroups" to "Lab (A)"
+    And I press "Add"
+    Then I should see "Lab (A)(0)" in the "#id_selectedGroups" "css_element"
+    And I set the field "id_selectedGroups" to "Lab (A)(0)"
+    And I press "Remove"
+    And I should see "Lab (A)" in the "#availablegroups" "css_element"
+    And I should see "Lab (B)" in the "#availablegroups" "css_element"

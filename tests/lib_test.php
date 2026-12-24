@@ -60,6 +60,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 #[CoversFunction('choicegroup_view')]
 #[CoversFunction('choicegroup_require_choice_editable')]
 #[CoversFunction('choicegroup_reset_request_cache')]
+#[CoversFunction('choicegroup_reset_userdata')]
+#[CoversFunction('choicegroup_count_taken')]
+#[CoversFunction('choicegroup_count_listed_members')]
+#[CoversFunction('choicegroup_get_groupmates')]
+#[CoversFunction('choicegroup_get_reserved_groups')]
+#[CoversFunction('choicegroup_check_groups_can_be_left')]
+#[CoversFunction('choicegroup_get_choicegroup')]
 final class lib_test extends \advanced_testcase {
     /**
      * Load the library under test.
@@ -900,6 +907,8 @@ final class lib_test extends \advanced_testcase {
         $other = $this->getDataGenerator()->create_and_enrol($course, 'student');
         $third = $this->getDataGenerator()->create_and_enrol($course, 'student');
         $group = $this->getDataGenerator()->create_group(['courseid' => $course->id, 'visibility' => $visibility]);
+        $module = $this->getDataGenerator()->create_module('choicegroup', ['course' => $course->id, 'groups' => [$group->id]]);
+        $cm = get_coursemodule_from_id('choicegroup', $module->cmid);
         $members = [$other->id => $other];
         if ($member) {
             groups_add_member($group->id, $viewer->id);
@@ -909,11 +918,11 @@ final class lib_test extends \advanced_testcase {
         }
 
         $this->setUser($viewer);
-        $this->assertCount($expected, choicegroup_filter_visible_members($group, $members));
+        $this->assertCount($expected, choicegroup_filter_visible_members($group, $members, $cm));
 
         // A teacher, who holds viewhiddengroups, sees every member.
         $this->setUser($this->getDataGenerator()->create_and_enrol($course, 'teacher'));
-        $this->assertCount(2, choicegroup_filter_visible_members($group, $members));
+        $this->assertCount(2, choicegroup_filter_visible_members($group, $members, $cm));
     }
 
     /**
@@ -1030,14 +1039,13 @@ final class lib_test extends \advanced_testcase {
      * The course reset form offers no option the plugin cannot honour.
      *
      * Memberships are core rows without the plugin's component, so the plugin cannot tell them from hand-made ones and
-     * has no reset; core's "remove all group members" does that.
+     * has no option to remove them; core's "remove all group members" does that.
      *
      * @return void
      */
     public function test_the_reset_form_offers_nothing(): void {
         $this->assertFalse(function_exists('choicegroup_reset_course_form_definition'));
         $this->assertFalse(function_exists('choicegroup_reset_course_form_defaults'));
-        $this->assertFalse(function_exists('choicegroup_reset_userdata'));
     }
 
     /**
@@ -1281,5 +1289,388 @@ final class lib_test extends \advanced_testcase {
 
         choicegroup_reset_request_cache();
         $this->assertFalse(choicegroup_get_user_answer($setup->choicegroup, $setup->s1->id));
+    }
+
+    /**
+     * The request's "group", which core's group menu sends, never narrows the options: a save removes what the page lacks.
+     *
+     * @return void
+     */
+    public function test_the_group_menu_does_not_narrow_the_options(): void {
+        $this->resetAfterTest();
+        $a = $this->create_setup(['multipleenrollmentspossible' => 1]);
+        groups_add_member($a->g1->id, $a->s1->id);
+        groups_add_member($a->g2->id, $a->s1->id);
+        $this->setUser($a->s1);
+
+        // Control: both options without the parameter.
+        $this->assertCount(2, choicegroup_get_choicegroup($a->moduleid)->option);
+
+        // The later group: the options read were once those from the requested id on.
+        $_GET['group'] = $a->g2->id;
+        try {
+            $choicegroup = choicegroup_get_choicegroup($a->moduleid);
+            $chosen = (new local\selection($choicegroup, $a->cm, (int)$a->s1->id))->get_chosen();
+        } finally {
+            unset($_GET['group']);
+        }
+        $this->assertEqualsCanonicalizing([$a->g1->id, $a->g2->id], array_map('intval', $choicegroup->option));
+        $this->assertEqualsCanonicalizing([$a->option[$a->g1->id], $a->option[$a->g2->id]], $chosen);
+    }
+
+    /**
+     * The table, the cards, the web service and the save agree on a group whose last seat a suspended member holds.
+     *
+     * @return void
+     */
+    public function test_every_page_counts_the_seats_the_save_counts(): void {
+        global $CFG;
+        require_once($CFG->dirroot . '/mod/choicegroup/classes/external.php');
+
+        $this->resetAfterTest();
+        // PHPUnit wraps a test in a transaction, and the refused save's rollback would refuse every later commit.
+        $this->preventResetByRollback();
+        $a = $this->create_setup(['limitanswers' => 1, 'onlyactive' => 1, 'showresults' => CHOICEGROUP_SHOWRESULTS_ALWAYS]);
+        $suspended = $this->getDataGenerator()->create_and_enrol(
+            $a->course,
+            'student',
+            null,
+            'manual',
+            0,
+            0,
+            ENROL_USER_SUSPENDED
+        );
+        groups_add_member($a->g1->id, $suspended->id);
+        $this->setUser($a->s1);
+
+        foreach ([1 => true, 2 => false] as $limit => $full) {
+            $this->set_limit($a, $a->g1->id, $limit);
+            $a = $this->load_setup($a);
+            $optionid = $a->option[$a->g1->id];
+
+            $card = (new local\selection($a->choicegroup, $a->cm, (int)$a->s1->id))->export_card($optionid);
+            $this->assertSame($full, $card['seats']['full'], "Card, limit $limit");
+            $this->assertSame("1 of $limit seats taken", $card['seats']['text']);
+            // The member list leaves the suspended user out, as onlyactive asks.
+            $this->assertNull($card['details']['members']);
+
+            $options = choicegroup_prepare_options($a->choicegroup, $a->s1, $a->cm, []);
+            $option = array_column($options['options'], null, 'groupid')[$a->g1->id];
+            $this->assertSame(1, $option->countanswers);
+            $this->assertSame($full, !empty($option->attributes->disabled), "Table, limit $limit");
+
+            $returned = \mod_choicegroup_external::get_choicegroup_options($a->moduleid, $a->s1->id)['options'];
+            $option = array_column($returned, null, 'groupid')[$a->g1->id];
+            $this->assertSame(1, $option['countanswers']);
+            $this->assertSame($full, $option['disabled'], "Web service, limit $limit");
+
+            try {
+                choicegroup_save_user_choices($a->choicegroup, $a->s1->id, $a->course, $a->cm, [$optionid]);
+                $error = '';
+            } catch (\moodle_exception $e) {
+                $error = $e->errorcode;
+            }
+            $this->assertSame($full ? 'choicegroupfull' : '', $error, "Save, limit $limit");
+        }
+        $this->assertTrue(groups_is_member($a->g1->id, $a->s1->id));
+    }
+
+    /**
+     * Without a limit the count is the one of the listed members, so onlyactive leaves the suspended ones out.
+     *
+     * @return void
+     */
+    public function test_without_a_limit_the_listed_members_are_counted(): void {
+        $this->resetAfterTest();
+        $a = $this->create_setup(['limitanswers' => 0, 'onlyactive' => 1]);
+        $generator = $this->getDataGenerator();
+        $suspended = $generator->create_and_enrol($a->course, 'student', null, 'manual', 0, 0, ENROL_USER_SUSPENDED);
+        groups_add_member($a->g1->id, $suspended->id);
+        groups_add_member($a->g1->id, $a->s1->id);
+
+        $this->assertSame([(int)$a->g1->id => 1], choicegroup_count_taken($a->choicegroup, [$a->g1->id, $a->g2->id]));
+        $a->choicegroup->onlyactive = 0;
+        $this->assertSame([(int)$a->g1->id => 2], choicegroup_count_taken($a->choicegroup, [$a->g1->id, $a->g2->id]));
+        $this->assertSame([], choicegroup_count_taken($a->choicegroup, []));
+    }
+
+    /**
+     * Under separate groups a student sees the members they share a group with, and those of a group of their own.
+     *
+     * @return void
+     */
+    public function test_member_names_follow_separate_groups(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $a = $this->create_setup(['showresults' => CHOICEGROUP_SHOWRESULTS_ALWAYS, 'publish' => CHOICEGROUP_PUBLISH_NAMES]);
+        $DB->update_record('course', (object)['id' => $a->course->id, 'groupmode' => SEPARATEGROUPS, 'groupmodeforce' => 1]);
+        rebuild_course_cache($a->course->id, true);
+        $viewer = $generator->create_and_enrol($a->course, 'student');
+        $class = $generator->create_group(['courseid' => $a->course->id]);
+        $club = $generator->create_group(['courseid' => $a->course->id, 'participation' => 0]);
+        foreach ([$viewer, $a->s1] as $user) {
+            groups_add_member($class->id, $user->id);
+        }
+        foreach ([$viewer, $a->s1, $a->s2] as $user) {
+            groups_add_member($club->id, $user->id);
+        }
+        $members = [$a->s1->id => $a->s1, $a->s2->id => $a->s2];
+        foreach ($members as $user) {
+            groups_add_member($a->g1->id, $user->id);
+        }
+
+        $this->setUser($viewer);
+        // Only the classmate: a group that takes no part in activities separates nobody.
+        $this->assertSame([(int)$a->s1->id], array_keys(choicegroup_filter_visible_members($a->g1, $members, $a->cm)));
+        // A group of the viewer's own shows its members, that one included.
+        $this->assertCount(2, choicegroup_filter_visible_members($club, $members, $a->cm));
+
+        // The names of the card follow the rule, and the count stays.
+        $optionid = $a->option[$a->g1->id];
+        $card = (new local\selection($a->choicegroup, $a->cm, (int)$viewer->id))->export_card($optionid);
+        $this->assertSame([['name' => fullname($a->s1)]], $card['details']['members']['names']);
+        $this->assertSame(2, $card['details']['members']['count']);
+
+        // Controls: a teacher who accesses all groups, and the same student under visible groups.
+        $this->setUser($generator->create_and_enrol($a->course, 'editingteacher'));
+        $this->assertCount(2, choicegroup_filter_visible_members($a->g1, $members, $a->cm));
+        $DB->set_field('course', 'groupmode', VISIBLEGROUPS, ['id' => $a->course->id]);
+        rebuild_course_cache($a->course->id, true);
+        $this->setUser($viewer);
+        $this->assertCount(2, choicegroup_filter_visible_members($a->g1, $members, $a->cm));
+    }
+
+    /**
+     * A change that is refused after the old group was left keeps the activity complete, in core's cache too.
+     *
+     * @return void
+     */
+    public function test_a_failed_change_keeps_the_completion(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/completionlib.php');
+
+        $this->resetAfterTest();
+        // PHPUnit wraps a test in a transaction, and a rollback inside a nested one undoes nothing until the outer ends.
+        $this->preventResetByRollback();
+        $a = $this->create_setup([
+            'limitanswers' => 1,
+            'completion' => COMPLETION_TRACKING_AUTOMATIC,
+            'completionsubmit' => 1,
+        ]);
+        $this->set_limit($a, $a->g1->id, 5);
+        $this->set_limit($a, $a->g2->id, 1);
+        $a = $this->load_setup($a);
+        groups_add_member($a->g2->id, $a->s2->id);
+        $this->setUser($a->s1);
+        choicegroup_save_user_choices($a->choicegroup, $a->s1->id, $a->course, $a->cm, [$a->option[$a->g1->id]]);
+        $state = fn() => (int)(new \completion_info($a->course))->get_data($a->cm, false, $a->s1->id)->completionstate;
+        $this->assertSame(COMPLETION_COMPLETE, $state());
+
+        try {
+            choicegroup_save_user_choices($a->choicegroup, $a->s1->id, $a->course, $a->cm, [$a->option[$a->g2->id]]);
+            $this->fail('A full group took one more member.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('choicegroupfull', $e->errorcode);
+        }
+        $this->assertTrue(groups_is_member($a->g1->id, $a->s1->id));
+        $this->assertSame(COMPLETION_COMPLETE, $state());
+
+        // Control: leaving the group for real is what makes it incomplete.
+        choicegroup_user_remove_choice($a->choicegroup, $a->s1->id, $a->course, $a->cm);
+        $this->assertSame(COMPLETION_INCOMPLETE, $state());
+    }
+
+    /**
+     * A student cannot leave a group whose membership another component manages, by a change or by a removal.
+     *
+     * @param int $multiple Whether several choices are allowed
+     * @return void
+     */
+    #[DataProvider('modes_provider')]
+    public function test_a_reserved_membership_cannot_be_left(int $multiple): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $a = $this->create_setup(['multipleenrollmentspossible' => $multiple]);
+        groups_add_member($a->g1->id, $a->s1->id, 'enrol_cohort', 1);
+        // The fact the rule stands on: core refuses this removal, and only this one.
+        $this->assertFalse(groups_remove_member_allowed($a->g1->id, $a->s1->id));
+        $this->setUser($a->s1);
+
+        $change = fn() => choicegroup_save_user_choices(
+            $a->choicegroup,
+            $a->s1->id,
+            $a->course,
+            $a->cm,
+            [$a->option[$a->g2->id]]
+        );
+        $removal = fn() => choicegroup_user_remove_choice($a->choicegroup, $a->s1->id, $a->course, $a->cm);
+        foreach ([$change, $removal] as $action) {
+            try {
+                $action();
+                $this->fail('A reserved membership was left.');
+            } catch (\moodle_exception $e) {
+                $this->assertSame('membershipreserved', $e->errorcode);
+                $this->assertStringContainsString('Group one', $e->getMessage());
+            }
+            $this->assertTrue(groups_is_member($a->g1->id, $a->s1->id));
+            $this->assertFalse(groups_is_member($a->g2->id, $a->s1->id));
+        }
+
+        // The cards offer no change the save would refuse: with several choices, another group can still be added.
+        $selection = new local\selection($a->choicegroup, $a->cm, (int)$a->s1->id);
+        $this->assertSame((bool)$multiple, $selection->can_choose());
+
+        // Control: the same membership without a component is the user's to leave.
+        $DB->set_field('groups_members', 'component', '', ['groupid' => $a->g1->id, 'userid' => $a->s1->id]);
+        $this->assertTrue((new local\selection($a->choicegroup, $a->cm, (int)$a->s1->id))->can_choose());
+        $change();
+        $this->assertFalse(groups_is_member($a->g1->id, $a->s1->id));
+        $this->assertTrue(groups_is_member($a->g2->id, $a->s1->id));
+    }
+
+    /**
+     * With several choices, a set that keeps the reserved group is saved.
+     *
+     * @return void
+     */
+    public function test_a_set_that_keeps_the_reserved_group_is_saved(): void {
+        $this->resetAfterTest();
+        $a = $this->create_setup(['multipleenrollmentspossible' => 1]);
+        groups_add_member($a->g1->id, $a->s1->id, 'enrol_cohort', 1);
+        $this->setUser($a->s1);
+
+        choicegroup_save_user_choices($a->choicegroup, $a->s1->id, $a->course, $a->cm, array_values($a->option));
+        $this->assertTrue(groups_is_member($a->g1->id, $a->s1->id));
+        $this->assertTrue(groups_is_member($a->g2->id, $a->s1->id));
+    }
+
+    /**
+     * Single choice and several choices.
+     *
+     * @return array
+     */
+    public static function modes_provider(): array {
+        return ['single' => [0], 'multiple' => [1]];
+    }
+
+    /**
+     * A teacher's deletion keeps a reserved membership, says how many it kept, and removes the others.
+     *
+     * @return void
+     */
+    public function test_deleting_responses_keeps_a_reserved_membership(): void {
+        $this->resetAfterTest();
+        $a = $this->create_setup();
+        groups_add_member($a->g1->id, $a->s1->id, 'enrol_cohort', 1);
+        groups_add_member($a->g1->id, $a->s2->id);
+        $this->setAdminUser();
+        \core\notification::fetch();
+
+        choicegroup_delete_responses(
+            choicegroup_get_membership_ids($a->choicegroup, [$a->s1->id, $a->s2->id]),
+            $a->choicegroup,
+            $a->cm,
+            $a->course
+        );
+        // The helper every path removes with keeps it by itself too.
+        $this->assertFalse(choicegroup_remove_member($a->choicegroup, $a->g1->id, $a->s1->id, $a->course, $a->cm));
+        $this->assertTrue(groups_is_member($a->g1->id, $a->s1->id));
+        $this->assertFalse(groups_is_member($a->g1->id, $a->s2->id));
+        $messages = array_map(fn($notification) => $notification->get_message(), \core\notification::fetch());
+        $this->assertSame([get_string('membershipsreservedkept', 'choicegroup', 1)], $messages);
+    }
+
+    /**
+     * The dates of the course page come from the course cache: no query, whatever the number of members.
+     *
+     * @return void
+     */
+    public function test_the_activity_dates_read_no_membership(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $open = time() - DAYSECS;
+        $close = time() + DAYSECS;
+        $a = $this->create_setup(['timerestrict' => 1, 'timeopen' => $open, 'timeclose' => $close]);
+        $undated = $this->getDataGenerator()->create_module(
+            'choicegroup',
+            ['course' => $a->course->id, 'groups' => [$a->g1->id]]
+        );
+        groups_add_member($a->g1->id, $a->s1->id);
+        $this->setUser($a->s1);
+        $modinfo = get_fast_modinfo($a->course);
+        $cm = $modinfo->get_cm($a->cm->id);
+
+        $reads = $DB->perf_get_reads();
+        $dates = \core\activity_dates::get_dates_for_module($cm, (int)$a->s1->id);
+        $this->assertSame($reads, $DB->perf_get_reads());
+        $this->assertSame([$open, $close], array_column($dates, 'timestamp'));
+        $this->assertSame([], \core\activity_dates::get_dates_for_module($modinfo->get_cm($undated->cmid), (int)$a->s1->id));
+    }
+
+    /**
+     * A course reset that moves the start date moves the opening and closing dates with it.
+     *
+     * @return void
+     */
+    public function test_a_course_reset_moves_the_dates(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $a = $this->create_setup(['timerestrict' => 1, 'timeopen' => 1000000, 'timeclose' => 2000000]);
+        $undated = $this->getDataGenerator()->create_module(
+            'choicegroup',
+            ['course' => $a->course->id, 'groups' => [$a->g1->id]]
+        );
+        $start = (int)$a->course->startdate;
+        $status = reset_course_userdata((object)[
+            'id' => $a->course->id,
+            'reset_start_date' => $start + WEEKSECS,
+            'reset_start_date_old' => $start,
+            'reset_end_date' => 0,
+            'reset_end_date_old' => 0,
+        ]);
+
+        $row = $DB->get_record('choicegroup', ['id' => $a->moduleid]);
+        $this->assertEquals(1000000 + WEEKSECS, $row->timeopen);
+        $this->assertEquals(2000000 + WEEKSECS, $row->timeclose);
+        $this->assertEquals(0, $DB->get_field('choicegroup', 'timeclose', ['id' => $undated->id]));
+        $ours = array_filter($status, fn($line) => $line['component'] === get_string('modulenameplural', 'choicegroup'));
+        $this->assertSame([get_string('date')], array_column($ours, 'item'));
+
+        // Without a new start date nothing moves and nothing is reported.
+        $this->assertSame([], choicegroup_reset_userdata((object)['courseid' => $a->course->id, 'timeshift' => 0]));
+    }
+
+    /**
+     * A negative member limit is stored as none left, and a negative maximum of choices means no maximum.
+     *
+     * @return void
+     */
+    public function test_negative_limits_are_harmless(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $a = $this->create_setup(['multipleenrollmentspossible' => 1]);
+        $update = clone $DB->get_record('choicegroup', ['id' => $a->moduleid]);
+        $update->instance = $a->moduleid;
+        $update->coursemodule = $a->cm->id;
+        $update->serializedselectedgroups = $a->g1->id . ';' . $a->g2->id;
+        $update->{'group_' . $a->g1->id . '_limit'} = '-4';
+        $update->{'group_' . $a->g2->id . '_limit'} = '7';
+        choicegroup_update_instance($update);
+        $limits = $DB->get_records_menu('choicegroup_options', ['choicegroupid' => $a->moduleid], '', 'groupid, maxanswers');
+        $this->assertEquals([$a->g1->id => 0, $a->g2->id => 7], $limits);
+
+        // Rows stored before the form refused it.
+        $DB->set_field('choicegroup', 'maxenrollments', -1, ['id' => $a->moduleid]);
+        $a = $this->load_setup($a);
+        $this->setUser($a->s1);
+        choicegroup_save_user_choices($a->choicegroup, $a->s1->id, $a->course, $a->cm, [$a->option[$a->g1->id]]);
+        $this->assertTrue(groups_is_member($a->g1->id, $a->s1->id));
     }
 }

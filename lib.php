@@ -245,7 +245,7 @@ function choicegroup_add_instance($choicegroup) {
             $option->choicegroupid = $choicegroup->id;
             $property = 'group_' . $groupid . '_limit';
             if (isset($choicegroup->$property)) {
-                $option->maxanswers = (int)$choicegroup->$property;
+                $option->maxanswers = max(0, (int)$choicegroup->$property);
             }
 
             $option->timemodified = time();
@@ -345,7 +345,7 @@ function choicegroup_update_instance($choicegroup) {
             $option->choicegroupid = $choicegroup->id;
             $property = 'group_' . $groupid . '_limit';
             if (isset($choicegroup->$property)) {
-                $option->maxanswers = (int)$choicegroup->$property;
+                $option->maxanswers = max(0, (int)$choicegroup->$property);
             }
 
             $option->timemodified = time();
@@ -391,7 +391,7 @@ function choicegroup_update_instance($choicegroup) {
  * @param object $choicegroup
  * @param object $user
  * @param object $coursemodule
- * @param array $allresponses
+ * @param array $allresponses Unused: the seats come from {@see choicegroup_count_taken()}, not from the response data
  * @return array
  */
 function choicegroup_prepare_options($choicegroup, $user, $coursemodule, $allresponses) {
@@ -405,6 +405,7 @@ function choicegroup_prepare_options($choicegroup, $user, $coursemodule, $allres
     if (!isset($choicegroup->option)) {
         $choicegroup->option = [];
     }
+    $taken = choicegroup_count_taken($choicegroup, $choicegroup->option);
 
     foreach ($choicegroup->option as $optionid => $text) {
         if (isset($text)) {
@@ -416,11 +417,7 @@ function choicegroup_prepare_options($choicegroup, $user, $coursemodule, $allres
             $option->maxanswers = $choicegroup->maxanswers[$optionid];
             $option->displaylayout = $choicegroup->display;
 
-            if (isset($allresponses[$text])) {
-                $option->countanswers = count($allresponses[$text]);
-            } else {
-                $option->countanswers = 0;
-            }
+            $option->countanswers = $taken[$text] ?? 0;
 
             if (is_array($answers)) {
                 foreach ($answers as $answer) {
@@ -616,7 +613,7 @@ function choicegroup_save_user_choices($choicegroup, $userid, $course, $cm, arra
                 throw new moodle_exception('mustchooseone', 'choicegroup');
             }
         } else {
-            if (!empty($choicegroup->maxenrollments) && $count > $choicegroup->maxenrollments) {
+            if ($choicegroup->maxenrollments > 0 && $count > $choicegroup->maxenrollments) {
                 throw new moodle_exception('mustchoosemax', 'choicegroup', '', $choicegroup->maxenrollments);
             }
 
@@ -624,6 +621,10 @@ function choicegroup_save_user_choices($choicegroup, $userid, $course, $cm, arra
                 throw new moodle_exception('mustchoosemin', 'choicegroup', '', $choicegroup->minenrollments);
             }
         }
+
+        // Refused here, before anything is written: skipping the group instead would leave a single choice with two.
+        $keptgroupids = array_intersect_key($optiongroupids, array_flip($optionids));
+        choicegroup_check_groups_can_be_left($choicegroup, $userid, array_diff($optiongroupids, $keptgroupids));
 
         // The limited groups the set joins are locked before the transaction and released after its commit: another
         // request counting a group's members cannot see this one's additions until the commit, so a lock released
@@ -656,7 +657,13 @@ function choicegroup_save_user_choices($choicegroup, $userid, $course, $cm, arra
         } catch (\Exception $e) {
             // The request cache was refilled inside the transaction with rows that are about to vanish.
             choicegroup_purge_request_cache();
-            $transaction->rollback($e);
+            try {
+                $transaction->rollback($e);
+            } finally {
+                // So was core's completion cache, which a rollback does not undo: leaving the old group wrote the
+                // activity as incomplete there, for as long as the entry lives. Core reads it again from the database.
+                \core_cache\cache::make('core', 'completion')->delete($userid . '_' . $cm->course);
+            }
         }
     } finally {
         // After the commit or the rollback, and also when a rule refused the change or the transaction could not start.
@@ -754,6 +761,7 @@ function choicegroup_user_remove_choice($choicegroup, $userid, $course, $cm, $gr
     }
 
     choicegroup_check_user_can_change($choicegroup, $userid, $context);
+    choicegroup_check_groups_can_be_left($choicegroup, $userid, $groupid === null ? $optiongroupids : [(int)$groupid]);
 
     $removed = false;
     foreach ($optiongroupids as $optiongroupid) {
@@ -766,6 +774,44 @@ function choicegroup_user_remove_choice($choicegroup, $userid, $course, $cm, $gr
 }
 
 /**
+ * The user's choices in this instance that they cannot leave, because core reserves the membership to its component.
+ *
+ * A cohort sync, for example, adds the members it finds missing: a membership removed here would come back, and a
+ * single choice would hold two groups. {@see groups_remove_member_allowed()} asks the component, as core's group page does.
+ *
+ * @param object $choicegroup The instance record
+ * @param int $userid The user
+ * @return string[] Group names as plain text, by group id
+ */
+function choicegroup_get_reserved_groups($choicegroup, $userid) {
+    $reserved = [];
+    foreach (choicegroup_get_user_answer($choicegroup, $userid, true, true) ?: [] as $group) {
+        if (!groups_remove_member_allowed($group->id, $userid)) {
+            $context = context_course::instance($group->courseid);
+            $reserved[(int)$group->id] = format_string($group->name, true, ['context' => $context, 'escape' => false]);
+        }
+    }
+
+    return $reserved;
+}
+
+/**
+ * Check that a user may leave the given groups of this instance.
+ *
+ * @param object $choicegroup The instance record
+ * @param int $userid The user whose choice changes
+ * @param int[] $groupids The groups the change would leave; the ones the user is not in are ignored
+ * @return void
+ * @throws moodle_exception When a component other than the plugin manages one of the memberships
+ */
+function choicegroup_check_groups_can_be_left($choicegroup, $userid, array $groupids) {
+    $reserved = array_intersect_key(choicegroup_get_reserved_groups($choicegroup, $userid), array_flip($groupids));
+    if ($reserved) {
+        throw new moodle_exception('membershipreserved', 'choicegroup', '', implode(', ', $reserved));
+    }
+}
+
+/**
  * Remove a user from one of this instance's groups, log it and update completion.
  *
  * @param object $choicegroup The instance record
@@ -773,13 +819,13 @@ function choicegroup_user_remove_choice($choicegroup, $userid, $course, $cm, $gr
  * @param int $userid The user leaving the group
  * @param object $course Course record
  * @param object $cm Course module record
- * @return bool True when the user was a member and was removed
+ * @return bool True when the user was a member and was removed; a membership reserved to another component stays
  */
 function choicegroup_remove_member($choicegroup, $groupid, $userid, $course, $cm) {
     global $CFG;
     require_once($CFG->libdir . '/completionlib.php');
 
-    if (!groups_is_member($groupid, $userid)) {
+    if (!groups_is_member($groupid, $userid) || !groups_remove_member_allowed($groupid, $userid)) {
         return false;
     }
 
@@ -819,7 +865,7 @@ function choicegroup_remove_member($choicegroup, $groupid, $userid, $course, $cm
  */
 function choicegroup_get_snapshot_record($choicegroup) {
     $record = clone $choicegroup;
-    unset($record->option, $record->maxanswers, $record->grpmemberid);
+    unset($record->option, $record->maxanswers);
 
     return $record;
 }
@@ -1059,10 +1105,6 @@ function prepare_choicegroup_show_results($choicegroup, $course, $cm, $allrespon
 
         if (array_key_exists($groupid, $allresponses)) {
             $display->options[$optionid]->user = $allresponses[$groupid];
-            foreach ($display->options[$optionid]->user as $user) {
-                $user->grpsmemberid = array_search([$groupid, $user->id], $choicegroup->grpmemberid);
-            }
-
             $totaluser += count($allresponses[$groupid]);
         }
     }
@@ -1093,7 +1135,8 @@ function prepare_choicegroup_show_results($choicegroup, $course, $cm, $allrespon
  *
  * The ids are groups_members ids posted by the report, so each is checked: only memberships of this instance's option
  * groups are removed, and under separate groups only those the acting user can see, a group they may access or a
- * member of one ({@see groups_get_activity_allowed_groups()}). Any other id is skipped.
+ * member of one ({@see groups_get_activity_allowed_groups()}). Any other id is skipped. A membership core reserves to
+ * another component is kept too, and a notification tells the acting user how many were.
  *
  * @param array $grpsmemberids groups_members ids
  * @param object $choicegroup The instance record
@@ -1125,6 +1168,7 @@ function choicegroup_delete_responses($grpsmemberids, $choicegroup, $cm, $course
         $allowedgroupids = array_map('intval', array_keys(groups_get_activity_allowed_groups($cm, $USER->id)));
     }
 
+    $reserved = 0;
     foreach ($grpsmemberids as $grpsmemberid) {
         $groupsmember = $DB->get_record('groups_members', ['id' => $grpsmemberid]);
         if (!$groupsmember || !in_array((int)$groupsmember->groupid, $optiongroupids, true)) {
@@ -1140,7 +1184,16 @@ function choicegroup_delete_responses($grpsmemberids, $choicegroup, $cm, $course
             }
         }
 
+        if (!groups_remove_member_allowed($groupid, $userid)) {
+            $reserved++;
+            continue;
+        }
+
         choicegroup_remove_member($choicegroup, $groupid, $userid, $course, $cm);
+    }
+
+    if ($reserved) {
+        \core\notification::warning(get_string('membershipsreservedkept', 'choicegroup', $reserved));
     }
 
     return true;
@@ -1223,7 +1276,94 @@ function choicegroup_get_option_text($choicegroup, $id) {
 }
 
 /**
- * Keep the members of a group whose membership the current user may see, as core's group visibility decides.
+ * Count the members that take a seat in each group: the one count behind "full", "free" and the numbers next to a group.
+ *
+ * With limited answers every membership holds a seat, a suspended or expired user's included: it is what
+ * {@see choicegroup_user_submit_response()} counts when it refuses a full group, and that user takes the seat again
+ * when the enrolment does. Without a limit nobody is refused, and the count is the one of the listed members.
+ *
+ * @param object $choicegroup The instance record
+ * @param int[] $groupids The groups to count
+ * @return int[] Counts by group id; a group without members is absent
+ */
+function choicegroup_count_taken($choicegroup, array $groupids) {
+    global $DB;
+
+    if (empty($choicegroup->limitanswers) || !$groupids) {
+        return choicegroup_count_listed_members($choicegroup, $groupids);
+    }
+
+    [$insql, $params] = $DB->get_in_or_equal(array_values($groupids));
+    $sql = "SELECT groupid, COUNT(id) AS members
+              FROM {groups_members}
+             WHERE groupid $insql
+          GROUP BY groupid";
+
+    return array_map('intval', $DB->get_records_sql_menu($sql, $params));
+}
+
+/**
+ * Count the members each group lists: the enrolled ones, active only when the instance's onlyactive is set.
+ *
+ * @param object $choicegroup The instance record
+ * @param int[] $groupids The groups to count
+ * @return int[] Counts by group id; a group without members is absent
+ */
+function choicegroup_count_listed_members($choicegroup, array $groupids) {
+    global $DB;
+
+    if (!$groupids) {
+        return [];
+    }
+
+    $context = context_course::instance($choicegroup->course);
+    [$enrolsql, $enrolparams] = get_enrolled_sql($context, '', 0, !empty($choicegroup->onlyactive));
+    [$insql, $inparams] = $DB->get_in_or_equal(array_values($groupids), SQL_PARAMS_NAMED, 'cggrp');
+    $sql = "SELECT gm.groupid, COUNT(gm.userid) AS members
+              FROM {groups_members} gm
+              JOIN ($enrolsql) eu ON eu.id = gm.userid
+             WHERE gm.groupid $insql
+          GROUP BY gm.groupid";
+
+    return array_map('intval', $DB->get_records_sql_menu($sql, $enrolparams + $inparams));
+}
+
+/**
+ * The users who share a participation group of a course with the current user, in groups that show their members.
+ *
+ * @param int $courseid The course
+ * @return int[] User ids, keyed by user id
+ */
+function choicegroup_get_groupmates($courseid) {
+    global $DB, $USER;
+
+    $cache = choicegroup_get_request_cache();
+    $cachekey = 'groupmates_' . (int)$courseid . '_' . (int)$USER->id;
+    $userids = $cache->get($cachekey);
+    if ($userids === false) {
+        $sql = "SELECT DISTINCT mate.userid AS id, mate.userid
+                  FROM {groups_members} own
+                  JOIN {groups} g ON g.id = own.groupid
+                  JOIN {groups_members} mate ON mate.groupid = own.groupid
+                 WHERE own.userid = :userid AND g.courseid = :courseid AND g.participation = 1
+                       AND g.visibility IN (:all, :members)";
+        $userids = $DB->get_records_sql_menu($sql, [
+            'userid' => $USER->id,
+            'courseid' => $courseid,
+            'all' => GROUPS_VISIBILITY_ALL,
+            'members' => GROUPS_VISIBILITY_MEMBERS,
+        ]);
+        $cache->set($cachekey, $userids);
+    }
+
+    return $userids;
+}
+
+/**
+ * Keep the members of a group the current user may see, as core's separate groups and group visibility decide.
+ *
+ * Under separate groups, without moodle/site:accessallgroups, core lists to a user only the people they share a group
+ * with: the members of another group are kept only when they are also in one of the user's own.
  *
  * Mirrors {@see \core_group\visibility::sql_member_visibility_where()}, which groups_get_members() applies: everyone
  * sees an ALL group's members, members see a MEMBERS group's members, a user sees only themself in an OWN group, nobody
@@ -1231,10 +1371,19 @@ function choicegroup_get_option_text($choicegroup, $id) {
  *
  * @param stdClass $group The group record, with courseid and visibility
  * @param array $members User records keyed by user id
+ * @param stdClass $cm The course module, whose group mode applies
  * @return array The members the current user may see, keyed by user id
  */
-function choicegroup_filter_visible_members($group, array $members) {
+function choicegroup_filter_visible_members($group, array $members, $cm) {
     global $USER;
+
+    if (
+        groups_get_activity_groupmode($cm) == SEPARATEGROUPS &&
+        !has_capability('moodle/site:accessallgroups', context_module::instance($cm->id)) &&
+        !groups_is_member($group->id, $USER->id)
+    ) {
+        $members = array_intersect_key($members, choicegroup_get_groupmates($group->courseid));
+    }
 
     $visibility = (int)($group->visibility ?? GROUPS_VISIBILITY_ALL);
     if ($visibility === GROUPS_VISIBILITY_ALL) {
@@ -1308,18 +1457,14 @@ function choicegroup_get_choicegroup($choicegroupid) {
             'choicegroupid' => $choicegroupid,
         ];
 
-        $grpfilter = '';
-        if (($groupid = optional_param('group', 0, PARAM_INT)) != 0) {
-            $params['groupid'] = $groupid;
-            $grpfilter = "AND grp_o.groupid = :groupid";
-        }
-
-        $sql = "SELECT grp_m.id grpmemberid, grp_m.userid, grp_o.id, grp_o.groupid, grp_o.maxanswers
+        // Every option, whatever the request's "group" says: core's group menu uses that name to pick whose responses
+        // are read, and a save removes the choices missing from the page. The memberships are not read here either:
+        // this runs on every view of the activity, and the report takes them from the response data.
+        $sql = "SELECT grp_o.id, grp_o.groupid, grp_o.maxanswers
                  FROM {groups} grp
                  INNER JOIN {choicegroup_options} grp_o on grp.id = grp_o.groupid
-                 LEFT JOIN {groups_members} grp_m on grp_m.groupid = grp_o.groupid
-                 WHERE grp_o.choicegroupid = :choicegroupid $grpfilter
-                 ORDER BY $sortcolumn ASC";
+                 WHERE grp_o.choicegroupid = :choicegroupid
+                 ORDER BY $sortcolumn ASC, grp_o.id ASC";
 
         $rs = $DB->get_recordset_sql($sql, $params);
 
@@ -1327,7 +1472,6 @@ function choicegroup_get_choicegroup($choicegroupid) {
 
         foreach ($rs as $option) {
             $choicegroup->option[$option->id] = $option->groupid;
-            $choicegroup->grpmemberid[$option->grpmemberid] = [$option->groupid, $option->userid];
             $choicegroup->maxanswers[$option->id] = $option->maxanswers;
         }
 
@@ -1431,6 +1575,7 @@ function choicegroup_get_response_data($choicegroup, $cm, $groupmode, $onlyactiv
         if (isset($users[$response->userid])) {
             $allresponses[$response->groupid][$response->userid] = clone $users[$response->userid];
             $allresponses[$response->groupid][$response->userid]->timemodified = $response->timeadded;
+            $allresponses[$response->groupid][$response->userid]->grpsmemberid = $response->id;
 
             unset($allresponses[0][$response->userid]);
         }
@@ -1480,6 +1625,30 @@ function choicegroup_get_responses($choicegroup, $ctx, $currentgroup, $onlyactiv
  */
 function choicegroup_get_extra_capabilities() {
     return ['moodle/site:accessallgroups'];
+}
+
+/**
+ * Move the opening and closing dates when a course reset changes the course start date.
+ *
+ * The choices are core group memberships, which core's own reset options remove: nothing is reported for them here.
+ *
+ * @param stdClass $data The course reset form data
+ * @return array Status rows, each with component, item and error
+ */
+function choicegroup_reset_userdata($data) {
+    $status = [];
+
+    // The shift may be negative too.
+    if (!empty($data->timeshift)) {
+        shift_course_mod_dates('choicegroup', ['timeopen', 'timeclose'], $data->timeshift, $data->courseid);
+        $status[] = [
+            'component' => get_string('modulenameplural', 'choicegroup'),
+            'item' => get_string('date'),
+            'error' => false,
+        ];
+    }
+
+    return $status;
 }
 
 /**

@@ -161,7 +161,7 @@
                             <ion-item>
                                 <%^ choicegroup.multipleenrollmentspossible %>
                                     <ion-radio labelPlacement="start" <%# checked %>checked="true"<%/ checked %> <%# disabled %>disabled="true"<%/ disabled %> [value]="<% id %>">
-                                        <% name %>
+                                        <%& name %>
                                     </ion-radio>
                                 <%/ choicegroup.multipleenrollmentspossible %>
                                 <%# choicegroup.multipleenrollmentspossible %>
@@ -170,7 +170,7 @@
                                     <%# checked %>checked="true"<%/ checked %>
                                     <%# disabled %>disabled="true"<%/ disabled %>
                                     [value]="<% id %>">
-                                    <% name %>
+                                    <%& name %>
                                 </ion-checkbox>
                                 <%/ choicegroup.multipleenrollmentspossible %>
                             </ion-item>

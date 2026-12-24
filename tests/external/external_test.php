@@ -393,4 +393,28 @@ final class external_test extends \advanced_testcase {
 
         $DB->set_field('choicegroup', 'showresults', $showresults, ['id' => $setup->module->id]);
     }
+
+    /**
+     * Before the opening date a student gets no option, as on the page and in the cards; a reader of the responses does.
+     *
+     * @return void
+     */
+    public function test_no_option_is_returned_before_the_opening_date(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $a = $this->create_setup();
+        $DB->set_field('choicegroup', 'timeopen', time() + DAYSECS, ['id' => $a->module->id]);
+        $args = ['choicegroupid' => $a->module->id, 'userid' => 0];
+
+        $this->setUser($a->s1);
+        $this->assertSame([], $this->options_by_group($this->call('get_choicegroup_options', $args)));
+        $this->setUser($a->teacher);
+        $this->assertCount(2, $this->options_by_group($this->call('get_choicegroup_options', $args)));
+
+        // Control: once it opens the student gets them.
+        $DB->set_field('choicegroup', 'timeopen', time() - DAYSECS, ['id' => $a->module->id]);
+        $this->setUser($a->s1);
+        $this->assertCount(2, $this->options_by_group($this->call('get_choicegroup_options', $args)));
+    }
 }

@@ -76,4 +76,75 @@ final class manager_test extends \advanced_testcase {
         // Three memberships, two users; the third student has not answered.
         $this->assertSame(2, $manager->count_all_users_answered());
     }
+
+    /**
+     * The total counts the people who may choose for whoever reads the responses, and both numbers follow onlyactive.
+     *
+     * @return void
+     */
+    public function test_both_overview_numbers_count_the_same_people(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $group = $generator->create_group(['courseid' => $course->id]);
+        $student = $generator->create_and_enrol($course, 'student');
+        $suspended = $generator->create_and_enrol($course, 'student', null, 'manual', 0, 0, ENROL_USER_SUSPENDED);
+        $module = $generator->create_module('choicegroup', [
+            'course' => $course->id,
+            'groups' => [$group->id],
+            'onlyactive' => 0,
+        ]);
+        groups_add_member($group->id, $student->id);
+        groups_add_member($group->id, $suspended->id);
+
+        // A manager reads the responses and may not choose, by the default roles.
+        $manageruser = $generator->create_user();
+        role_assign($DB->get_field('role', 'id', ['shortname' => 'manager']), $manageruser->id, \context_system::instance());
+        $this->setUser($manageruser);
+        $context = \context_module::instance($module->cmid);
+        $this->assertFalse(has_capability('mod/choicegroup:choose', $context));
+        $manager = manager::create_from_coursemodule(get_coursemodule_from_id('choicegroup', $module->cmid));
+        $this->assertSame(2, $manager->count_all_users());
+        $this->assertSame(2, $manager->count_all_users_answered());
+
+        $DB->set_field('choicegroup', 'onlyactive', 1, ['id' => $module->id]);
+        choicegroup_purge_request_cache();
+        $manager = manager::create_from_coursemodule(get_coursemodule_from_id('choicegroup', $module->cmid));
+        $this->assertSame(1, $manager->count_all_users());
+        $this->assertSame(1, $manager->count_all_users_answered());
+
+        // Without the right to read the responses there is no number.
+        $this->setUser($student);
+        $this->assertSame(0, $manager->count_all_users());
+        $this->assertSame(0, $manager->count_all_users_answered());
+    }
+
+    /**
+     * Narrowed to some groups, both numbers keep the members of those groups.
+     *
+     * @return void
+     */
+    public function test_both_overview_numbers_follow_the_groups_asked_for(): void {
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $group = $generator->create_group(['courseid' => $course->id]);
+        $classes = [];
+        foreach (['A', 'B'] as $name) {
+            $classes[$name] = $generator->create_group(['courseid' => $course->id, 'name' => $name]);
+            $student = $generator->create_and_enrol($course, 'student');
+            groups_add_member($classes[$name]->id, $student->id);
+            groups_add_member($group->id, $student->id);
+        }
+        $module = $generator->create_module('choicegroup', ['course' => $course->id, 'groups' => [$group->id]]);
+        $this->setAdminUser();
+        $manager = manager::create_from_coursemodule(get_coursemodule_from_id('choicegroup', $module->cmid));
+
+        $this->assertSame(1, $manager->count_all_users([$classes['A']->id]));
+        $this->assertSame(1, $manager->count_all_users_answered([$classes['A']->id]));
+        $this->assertSame(2, $manager->count_all_users());
+        $this->assertSame(2, $manager->count_all_users_answered());
+    }
 }
